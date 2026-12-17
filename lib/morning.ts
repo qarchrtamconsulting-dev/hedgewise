@@ -1,7 +1,7 @@
 // The morning list: every live client in start order, with the stage they're in and the labels that say
 // what they need. Labels stack (a client can be on the FanDuel promotion list and have an open bet); each is a tab.
 import { money0 } from "@/lib/db";
-import { PROMO_LAST_DAY, addDays, dayLabel, weekdayName } from "@/lib/cadence";
+import { FD_ZERO_TEXT, PROMO_LAST_DAY, addDays, dayLabel, promoCheckText, weekdayName } from "@/lib/cadence";
 import { markKey } from "@/lib/ops";
 import type { OpsEntry, OpsMark } from "@/lib/ops";
 import { nextPromoDay, planFor } from "@/lib/promos";
@@ -113,7 +113,8 @@ export function textFor(r: MorningRow, k: LabelKey | undefined, today: string): 
   const promoDay = nextPromoDay(today);
   switch (k) {
     case "promo":
-      return `Hey ${f}! You should be getting a FanDuel promotion ${whenWord(promoDay, today)}. Can you send me a screenshot of your FanDuel home screen when it shows up?`;
+      // Promotion day: the promo check. Before it: Quinn's refund-to-$0 text.
+      return promoDay === today ? promoCheckText(today) : FD_ZERO_TEXT;
     case "soon": {
       const h = r.plan.hits.find(x => x.kind === "fd500" && x.first);
       return `Hey ${f}! Heads up, your first FanDuel promotion should land ${h ? whenWord(h.date, today) : "this week"}. I'll text you that morning`;

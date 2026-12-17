@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { money0, today } from "@/lib/db";
 import { getDb } from "@/lib/db";
-import { KIND_ORDER, SendKind, appsFor, dayLabel, screenshotText, weekOneStep } from "@/lib/cadence";
+import { KIND_ORDER, SendKind, dayLabel, screenshotText, textForSends, weekOneStep } from "@/lib/cadence";
 import { BOARD_BOOKS, BookCell, OpsEntry, bookCells, bookShort, loadOps, taskBook } from "@/lib/ops";
 
 const first = (name: string) => name.split(" ")[0];
@@ -126,7 +126,7 @@ export default function BoardPage() {
     const name = first(e.c.name);
     const texts = e.todo.filter(x => x.send);
     if (texts.length) {
-      const body = screenshotText(appsFor(texts.map(x => x.send as SendKind)), name);
+      const body = textForSends(texts.map(x => x.send as SendKind), name);
       return <a className="btn-primary ob-btn" href={smsHref(e.c.phone, body)} title={body}
         onClick={() => { void markTexted(e, texts.map(x => ({ kind: x.kind, dueOn: x.dueOn }))); }}>Text {name}</a>;
     }

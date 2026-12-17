@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { getDb, today } from "@/lib/db";
-import { addDays, dayLabel } from "@/lib/cadence";
+import { FD_ZERO_TEXT, addDays, dayLabel, promoCheckText } from "@/lib/cadence";
 import { loadOps, markKey } from "@/lib/ops";
 import type { OpsEntry, OpsMark } from "@/lib/ops";
 import { planAll } from "@/lib/promos";
@@ -67,8 +67,8 @@ export default function PromosPage() {
     const f = first(p.e.c.name);
     const h5 = p.hits.find(h => h.date === d && h.kind === "fd500");
     const h2 = p.hits.find(h => h.date === d && h.kind === "tsb250");
-    if (h5 && h2) return `Hey ${f}! You should see a FanDuel promotion ${whenWord(d, t)}, and your theScore $250 match should be in. Can you send me screenshots of FanDuel and theScore?`;
-    if (h5) return `Hey ${f}! You should be getting a FanDuel promotion ${whenWord(d, t)}. Can you send me a screenshot of your FanDuel home screen when it shows up?`;
+    // FanDuel promotion day: the promo check. Before it: Quinn's refund-to-$0 text.
+    if (h5) return d === t ? promoCheckText(d) : FD_ZERO_TEXT;
     return `Hey ${f}, your theScore $250 match should be in. Can you send me a screenshot of theScore?`;
   };
 

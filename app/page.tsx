@@ -15,7 +15,8 @@ interface CalcRow { id: string; client_id: string; promo: string | null; placed_
 /** due = text it now · waiting = texted, nothing logged yet · later = belongs to a coming day · todo = no saved text (Day 1 bet) */
 type Phase = "due" | "waiting" | "later" | "todo";
 interface StepView extends Step { phase: Phase; texted: Mark | null }
-interface Row { c: Client; s: ClientState; owes: number; steps: StepView[] }
+/** steps = everything the client is at (groups use this) · chips = what shows on their row */
+interface Row { c: Client; s: ClientState; owes: number; steps: StepView[]; chips: StepView[] }
 
 // A step texted in the last few days counts as waiting on the client; after that it comes back as due.
 const WAIT_DAYS = 3;
@@ -138,7 +139,10 @@ export default function Home() {
       // Today's time-sensitive steps lead, then what's open, then what's coming, then what's already out.
       const rank = (x: StepView) => (x.phase === "due" ? (x.timed ? 0 : 1) : x.phase === "todo" ? 1 : x.phase === "later" ? 2 : 3);
       steps.sort((a, b) => rank(a) - rank(b));
-      return { c, s, owes, steps };
+      // The promotion day runs in order: promo check, then withdraw, then deposit. Each shows on the row once the one before is out.
+      const out = (id: StepId) => steps.some(x => x.id === id && x.phase === "waiting");
+      const chips = steps.filter(x => (x.id === "fd_promo" ? out("fd_window") : x.id === "fd_deposit" ? out("fd_promo") : true));
+      return { c, s, owes, steps, chips };
     });
     // Oldest client first, the way the morning list is written out.
     out.sort((a, b) => (a.s.start || "9999").localeCompare(b.s.start || "9999") || a.c.name.localeCompare(b.c.name));
@@ -146,8 +150,8 @@ export default function Home() {
   }, [clients, plays, sums, marks, t]);
 
   // Today = something that loses value if it waits. Open = anything not done yet (signups, wrap-ups, Day 1 bets).
-  const dueToday = rows.filter(r => r.steps.some(s => s.timed && s.phase === "due"));
-  const open = rows.filter(r => r.steps.some(s => s.phase === "due" || s.phase === "todo"));
+  const dueToday = rows.filter(r => r.chips.some(s => s.timed && s.phase === "due"));
+  const open = rows.filter(r => r.chips.some(s => s.phase === "due" || s.phase === "todo"));
   const view = show ?? (dueToday.length ? "today" : "open");
   const shown = view === "today" ? dueToday : view === "open" ? open : rows;
 
@@ -244,8 +248,8 @@ export default function Home() {
       <section className="hq-tiles" aria-label="Today at a glance">
         <div className="hq-tile">
           <div className="hq-tile-label">Texts due today</div>
-          <div className="hq-tile-value">{rows.reduce((s, r) => s + r.steps.filter(x => x.timed && x.phase === "due").length, 0)}</div>
-          <div className="hq-tile-sub">{rows.reduce((s, r) => s + r.steps.filter(x => !x.timed && x.phase === "due").length, 0)} more open · {rows.reduce((s, r) => s + r.steps.filter(x => x.phase === "waiting").length, 0)} out, waiting</div>
+          <div className="hq-tile-value">{rows.reduce((s, r) => s + r.chips.filter(x => x.timed && x.phase === "due").length, 0)}</div>
+          <div className="hq-tile-sub">{rows.reduce((s, r) => s + r.chips.filter(x => !x.timed && x.phase === "due").length, 0)} more open · {rows.reduce((s, r) => s + r.chips.filter(x => x.phase === "waiting").length, 0)} out, waiting</div>
         </div>
         <div className="hq-tile">
           <div className="hq-tile-label">FanDuel window</div>
@@ -294,7 +298,7 @@ export default function Home() {
         {shown.length ? (
           <ul className="hq-list">
             {shown.map(r => {
-              const lead = r.steps[0] || null;
+              const lead = r.chips[0] || null;
               return (
                 <li key={r.c.id} className="hq-row">
                   <div className="hq-row-main">
@@ -308,8 +312,8 @@ export default function Home() {
                     {lead && <div className="hq-next">{lead.label}: {lead.why}</div>}
                   </div>
                   <div className="hq-chips">
-                    {r.steps.map(st => <StepChip key={st.id} r={r} st={st} t={t} win={win} text={st.templateId ? textOf(st.templateId) : ""} onMark={mark} onFix={() => setOpenGroup(st.id)} />)}
-                    {!r.steps.length && <span className="hq-quiet">Nothing due</span>}
+                    {r.chips.map(st => <StepChip key={st.id} r={r} st={st} t={t} win={win} text={st.templateId ? textOf(st.templateId) : ""} onMark={mark} onFix={() => setOpenGroup(st.id)} />)}
+                    {!r.chips.length && <span className="hq-quiet">Nothing due</span>}
                     <button type="button" className="hq-more" aria-label={`All texts for ${r.c.name}`} onClick={() => setOpenClient(r.c.id)}><Dots /></button>
                   </div>
                 </li>
@@ -498,7 +502,12 @@ function GroupSheet({ title, purpose, templateId, pick, members, t, win, raw, ed
               : st.phase === "waiting" && st.texted ? (
                 <span className="hq-meta"><Check /> {textedLabel(st.texted, t)} · <button type="button" className="hq-linkbtn" onClick={() => onUndo(r.c.id, st)}>Undo</button></span>
               ) : blanks.length ? <span className="hq-meta">Waiting on wording</span>
-                : <a className="btn-ghost hq-textbtn" href={smsHref(r.c.phone, body)} onClick={() => onMark(r.c.id, st)}>Text</a>}
+                : (
+                  <span className="hq-rowact">
+                    <button type="button" className="hq-linkbtn" onClick={() => onMark(r.c.id, st)}>Mark done</button>
+                    <a className="btn-ghost hq-textbtn" href={smsHref(r.c.phone, body)} onClick={() => onMark(r.c.id, st)}>Text</a>
+                  </span>
+                )}
           </li>
         ))}
       </ul>
@@ -527,7 +536,7 @@ function CopyPic({ src }: { src: string }) {
 
 // ── Every saved text, for one client ──
 function ClientSheet({ r, win, textOf, onClose }: { r: Row; win: string; textOf: (templateId: string) => string; onClose: () => void }) {
-  const ids = libraryFor(r.s.books).filter(id => TEMPLATES[id]);
+  const ids = libraryFor(r.s.books, r.c.state).filter(id => TEMPLATES[id]);
   return (
     <Sheet title={`Text ${firstName(r.c.name)}`} onClose={onClose}>
       {!r.c.phone && <p className="hq-warn">No phone number saved. <Link href={`/clients/${r.c.id}`} className="hq-linkbtn">Add it on the client page</Link></p>}

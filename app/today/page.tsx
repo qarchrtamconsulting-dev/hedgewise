@@ -13,7 +13,7 @@ import { canDelete, deletePlay, setPlayStatus } from "@/lib/playActions";
 import ClientBoard from "@/components/ClientBoard";
 import type { BoardGroup, BoardRow } from "@/components/ClientBoard";
 import {
-  KIND_LABEL, KIND_ORDER, addDays, appsFor, cadenceFor, dayLabel, isCheckInDay, promoAfter, screenshotText,
+  KIND_LABEL, KIND_ORDER, addDays, appsFor, cadenceFor, dayLabel, isCheckInDay, promoAfter, screenshotText, textForSends,
   tasksForToday, tasksOn, toCadencePlay, weekOneStep, weekdayName,
 } from "@/lib/cadence";
 import type { CadencePlay, ClientCadence, Lane, PlayLike, SendKind, Task, TaskKind } from "@/lib/cadence";
@@ -248,7 +248,7 @@ export default function TodayPage() {
       if (its.length) {
         const top = its[0];
         const texts = its.filter(i => i.t.send);
-        const text = texts.length ? screenshotText(appsFor(texts.map(i => i.t.send as SendKind)), name) : "";
+        const text = texts.length ? textForSends(texts.map(i => i.t.send as SendKind), name) : "";
         return { ...base,
           next: `${top.t.title}${top.t.lateDays ? ` · from ${wd3(top.t.dueOn)}` : ""}`,
           nextSub: its.length > 1 ? `Also: ${its.slice(1).map(i => i.t.title).join(", ")}` : top.t.detail,
@@ -273,7 +273,7 @@ export default function TodayPage() {
       }
     };
     const G: { lane: Lane; title: string; range: string; rule: string }[] = [
-      { lane: "promo", title: "FanDuel promo days", range: "days 8–30", rule: "FanDuel promotion Tue, Thu, Sun · heads-up and screenshots the day before" },
+      { lane: "promo", title: "FanDuel promo days", range: "days 8–30", rule: "FanDuel promotion Tue, Thu, Sun · refund to $0 the day before (Mon, Wed, Sat)" },
       { lane: "week1", title: "Week 1", range: "days 1–7", rule: "Min loss, reward stack, $25 bet match, FanDuel promos · start theScore" },
       { lane: "quiet", title: "Gone quiet", range: "no play in 10+ days", rule: "Stopping before day 21 earns about $580 vs $3,300" },
       { lane: "wrap", title: "Wrap-up", range: "day 31+", rule: "Withdraw, collect, ask for referrals" },
@@ -538,7 +538,7 @@ function CheckRow({ its, onMark }: { its: Item[]; onMark: OnMark }) {
   const { c, cad } = its[0].e;
   const texts = its.filter(i => i.t.send);
   const plays = its.filter(i => !i.t.send);
-  const text = texts.length ? screenshotText(appsFor(texts.map(i => i.t.send as SendKind)), first(c.name)) : "";
+  const text = texts.length ? textForSends(texts.map(i => i.t.send as SendKind), first(c.name)) : "";
   const promoDay = its.some(i => i.t.kind === "fd_promo" || i.t.kind === "fd_check_in");
   return (
     <div className="check-row">
@@ -584,7 +584,7 @@ function ZeroOut({ zero, done, t, onMark }: { zero: Item[]; done: number; t: str
   const day = promoOn ? weekdayName(promoOn) : "the next";
   return (
     <Section id="zero" title={`${day}'s FanDuel promotions · heads-up`} count={zero.length} empty=""
-      sub={`Everyone who should see a FanDuel promotion ${day === "the next" ? "next" : day}. Text a heads-up and ask for screenshots; texting checks them off.`}
+      sub={`Everyone who should see a FanDuel promotion ${day === "the next" ? "next" : day}. Text the FanDuel refund to $0 and ask for a screenshot; texting checks them off.`}
       action={<Link className="btn-ghost" href="/promos">Promo schedule</Link>}>
       <div className="card zero">
         <div className="zero-head">
@@ -595,7 +595,7 @@ function ZeroOut({ zero, done, t, onMark }: { zero: Item[]; done: number; t: str
           {zero.map(i => {
             const on = i.state === "done" || i.state === "texted";
             const label = on ? `Texted${i.mark?.created_at ? ` ${clock(i.mark.created_at)}` : ""}` : i.state === "skipped" ? "Skipped" : "Not texted";
-            const text = screenshotText(appsFor(["checkin"]), first(i.e.c.name));
+            const text = textForSends(["checkin"], first(i.e.c.name));
             return (
               <div key={i.key} className="zero-row">
                 <div className="zero-name">

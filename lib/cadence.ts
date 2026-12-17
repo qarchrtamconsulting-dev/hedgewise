@@ -1,5 +1,5 @@
 // Quinn's client cadence, counted from the first FanDuel bet (day 1).
-// Plain functions with no imports, so the rules can be checked on their own.
+// Plain functions; the only import is Quinn's saved wording for the texts.
 //
 //  Day 1       FanDuel min loss with a DraftKings hedge (this bet starts the clock)
 //  Day 2       FanDuel reward stack: ask for a FanDuel screenshot, then play it
@@ -7,10 +7,12 @@
 //  Days 4–7    a FanDuel promo most days (deposit match or bet match)
 //  Week 1      theScore gets started; its $250 deposit match posts 3 days after the first theScore bet
 //  Days 8–30   a $500 FanDuel promo every Tuesday, Thursday and Sunday (deposit match, risk-free bet
-//              or bet match). A heads-up / screenshot check-in goes out the day before:
-//              Monday for Tuesday, Wednesday for Thursday, Friday for Sunday.
+//              or bet match). The day before (Monday, Wednesday, Saturday) the client refunds FanDuel
+//              to $0 and sends a screenshot, so the same money can go back in for the match.
 //  Day 31+     wrap-up
 //  No play in 10+ days: gone quiet
+
+import { TEMPLATES } from "@/lib/command";
 
 export const PROMO_FIRST_DAY = 8;
 export const PROMO_LAST_DAY = 30;
@@ -33,7 +35,7 @@ export const dayLabel = (iso: string) => {
 /** $500 FanDuel promos drop on these weekdays. */
 const PROMO_WEEKDAYS = new Set([2, 4, 0]);                // Tue, Thu, Sun
 /** Check-in weekday → how many days until the promo it's for. */
-const CHECK_IN_AHEAD: Record<number, number> = { 1: 1, 3: 1, 5: 2 };   // Mon→Tue, Wed→Thu, Fri→Sun
+const CHECK_IN_AHEAD: Record<number, number> = { 1: 1, 3: 1, 6: 1 };   // Mon→Tue, Wed→Thu, Sat→Sun (Quinn, Dec 16)
 export const isCheckInDay = (iso: string) => CHECK_IN_AHEAD[weekday(iso)] != null;
 /** The promo day a check-in day is for (Mon → Tue, Wed → Thu, Fri → Sun); null on other days. */
 export const promoAfter = (iso: string) => { const a = CHECK_IN_AHEAD[weekday(iso)]; return a == null ? null : addDays(iso, a); };
@@ -236,7 +238,7 @@ export function tasksOn(c: ClientCadence, plays: CadencePlay[], date: string): T
     const promoDay = n + ahead;
     if (promoDay >= PROMO_FIRST_DAY && promoDay <= PROMO_LAST_DAY) {
       add({ kind: "fd_check_in", title: `Heads-up for ${weekdayName(addDays(date, ahead))}'s FanDuel promotion`,
-        detail: "Should get one · ask for screenshots", send: "checkin", done: false });
+        detail: "FanDuel refund to $0 · screenshot", send: "checkin", done: false });
     }
   }
   if (PROMO_WEEKDAYS.has(wd) && n >= PROMO_FIRST_DAY && n <= PROMO_LAST_DAY) {
@@ -265,6 +267,16 @@ const APP_ORDER = ["FanDuel", "DraftKings", "theScore"];
 export function appsFor(sends: SendKind[]): string[] {
   const s = new Set(sends.flatMap(k => SEND_APPS[k]));
   return APP_ORDER.filter(a => s.has(a));
+}
+
+/** Quinn's Mon/Wed/Sat text: refund FanDuel to $0 and send a screenshot, the day before a promotion. */
+export const FD_ZERO_TEXT = TEMPLATES.fd_zero_refund.text;
+/** Quinn's Tue/Thu/Sun text: screen record the FanDuel promotions, plus the DraftKings home screen. */
+export const promoCheckText = (date: string) => TEMPLATES.proof_tts.text.replace(/\{DAY\}/g, weekdayName(date));
+/** The text for a client's items: the day-before FanDuel refund text when that's due, otherwise a screenshot ask. */
+export function textForSends(sends: SendKind[], firstName: string): string {
+  if (sends.includes("checkin")) return FD_ZERO_TEXT;
+  return screenshotText(appsFor(sends), firstName);
 }
 
 /** One text that covers every screenshot a client's items need. */

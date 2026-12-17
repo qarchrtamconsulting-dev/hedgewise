@@ -9,9 +9,10 @@
 //                 the day before (Mon/Wed/Sat): FanDuel refund to $0 with a screenshot, so the
 //                 same money can go back in for the match;
 //                 the day itself: promo check (FanDuel rewards screen recording + DraftKings screenshot),
-//                 then the withdraw-all text for the clients Quinn knows got a promotion
-//  Day 16+      Hard Rock $1,500 risk-free bet
-//  Day 23+      Fanatics bet match
+//                 then, for the clients Quinn knows got a promotion: withdraw all, and when they
+//                 respond, the deposit-match opt-in
+//  Day 16+      Hard Rock (bonus bet back up to $1,000)
+//  Day 23+      Fanatics (up to $1,000 promotion)
 //  Day 26+      Caesars $250 boost
 //  Day 30+      wrap-up: FanDuel refund / withdraw-to-zero, other books, closeout
 //
@@ -85,7 +86,7 @@ const dateOf = (p: RawPlay) => {
 };
 
 // ── Steps ──
-export type StepId = "day1" | "tsb_rfb" | "tsb_match" | "fd_zero" | "fd_window" | "fd_promo" | "hard_rock" | "fanatics" | "caesars" | "wrap";
+export type StepId = "day1" | "tsb_rfb" | "tsb_match" | "fd_zero" | "fd_window" | "fd_promo" | "fd_deposit" | "hard_rock" | "fanatics" | "caesars" | "wrap";
 
 export interface Step {
   id: StepId;
@@ -185,16 +186,17 @@ export function clientState(raw: RawPlay[], today: string): ClientState {
   if (inWindow && !windowLogged && untilWin === 0) {
     steps.push({ id: "fd_window", label: "FanDuel promo check", why: `Deposit match day · day ${winDay}`, templateId: "proof_tts", on: win, timed: true });
     // Only for the clients who turn out to have a promotion today; Quinn picks them.
-    steps.push({ id: "fd_promo", label: "FanDuel promotion", why: `If they have one today · day ${winDay}`, templateId: "wd_fd_all", on: win });
+    steps.push({ id: "fd_promo", label: "Promo: withdraw all", why: `If they got a promotion today · day ${winDay}`, templateId: "wd_fd_all", on: win });
+    steps.push({ id: "fd_deposit", label: "Promo: deposit match", why: "When they respond: opt in and deposit", templateId: "dm_fd", on: win });
   }
   if (inWindow && !windowLogged && untilWin === 1) {
     steps.push({ id: "fd_zero", label: "FanDuel withdrawal", why: `To $0 before ${weekdayName(win)}'s deposit match`, templateId: "fd_zero_refund", on: win, timed: true });
   }
   if (day != null && day >= HARD_ROCK_DAY && !played["Hard Rock"]) {
-    steps.push({ id: "hard_rock", label: "Hard Rock signup", why: `$1,500 risk-free bet · day ${day}`, templateId: "pack_hr" });
+    steps.push({ id: "hard_rock", label: "Hard Rock signup", why: `Bonus bet back up to $1,000 · day ${day}`, templateId: "pack_hr" });
   }
   if (day != null && day >= FANATICS_DAY && !played.Fanatics) {
-    steps.push({ id: "fanatics", label: "Fanatics signup", why: `Bet match · day ${day}`, templateId: "pack_fanatics" });
+    steps.push({ id: "fanatics", label: "Fanatics signup", why: `Up to $1,000 promotion · day ${day}`, templateId: "pack_fanatics" });
   }
   if (day != null && day >= CAESARS_DAY && !played.Caesars) {
     steps.push({ id: "caesars", label: "Caesars signup", why: `$250 boost · day ${day}`, templateId: "pack_czr" });
@@ -228,41 +230,54 @@ const T = (id: string, title: string, status: Template["status"], text: string, 
 export const TEMPLATES: Record<string, Template> = Object.fromEntries([
   T("proof_tts", "Tue/Thu/Sun promo check", "secondhand",
     "Happy {DAY}! can you please login to fanduel, click rewards at the bottom, scroll down and screen record the promotions you see\n\nWe also want a screenshot of your draft kings homescreen please!"),
-  T("proof_ask", "Screenshot once it's in", "verbatim", "send me a screenshot once it's in."),
-  T("heads_up", "Nothing today", "draft", "Nothing today, next play around {NEXT_DAY}!"),
-  T("dm_fd", "FanDuel deposit match", "secondhand",
-    "In FanDuel:\n-Click \"opt in\" to the deposit match\n-Click Green deposit now button\n-Deposit $500 into FanDuel"),
+  T("proof_ask", "Screenshot once it's in", "verbatim",
+    "send me a screenshot once it's in."),
+  T("heads_up", "Nothing today", "draft",
+    "Nothing today, next play around {NEXT_DAY}!"),
+  T("fd_zero_refund", "FanDuel refund to zero (Mon/Wed/Sat)", "verbatim",
+    "Hi there! Can you please login to Fanduel\n-Click the person icon in the top right\n-click withdraw\n-click refund\n-click refund\n-confirm refund\n\nAnd grab screenshot please! We want the balance to be zero!"),
+  T("wd_fd_all", "FanDuel withdraw all", "verbatim",
+    "Hi there! Can you please login to FanDuel and withdraw all money\n\n- Select the person icon in the top right\n- withdrawal\n- blue withdraw button\n- select 100%\n- confirm withdraw"),
+  T("dm_fd", "FanDuel deposit match (when they respond)", "verbatim",
+    "In FanDuel:\n-Click “opt in” to the deposit match\n-Click Green deposit now button\n-Deposit $500 into FanDuel"),
   T("dm_tsb", "theScore deposit match", "verbatim",
     "Hi there! can you please login to score bet and look for this deposit match", "/guides/thescore-deposit-match.jpg"),
   T("pack_tsb", "theScore Bet signup", "verbatim",
     "The Score Bet: Promotion: $1K Risk Free Bet\n1.) Please press the link below to Download and signup for The Score Bet\n- Please Deposit $1,000 from Venmo / debit card\n\nhttps://apps.apple.com/us/app/thescore-bet-sportsbook-casino/id6463805689"),
-  T("pack_czr", "Caesars signup", "verbatim",
-    "Caesars Sportsbook: Promotion $1, Double Your Winnings\n1.) Please Download and signup for Caesars Sportsbook\n2.) When it asks you to select a promotion, select the \u201cbet $1, double your winnings 10x\u201d promotion: \n3.) Go ahead and deposit $251 via Venmo / debit card\n\nhttps://apps.apple.com/us/app/caesars-sportsbook/id1413099571?ppid=c144c06d-284d-473a-940e-201852daf718"),
   T("pack_dk", "DraftKings signup", "verbatim",
-    "Draft Kings Sportsbook: Promotion Bet $5 Get $150 Bonus Bets\n1.) Please download and signup for DraftKings Sportsbook, selecting the \u201cJoin now\u201d and creating an account is easiest.\n2.) Skip the deposit unless instructed otherwise.\nhttps://apps.apple.com/us/app/draftkings-sports-casino/id1375031369"),
-  T("pack_hr", "Hard Rock signup", "draft",
-    "Hard Rock Sportsbook: Promotion: $1,500 Risk Free Bet\n1.) Please download and signup for Hard Rock Bet, selecting \u201cJoin now\u201d and creating an account is easiest.\n2.) After signup please deposit $1,500 from Venmo / debit card\n\n[APP STORE LINK]"),
-  T("pack_fanatics", "Fanatics signup", "draft",
-    "Fanatics Sportsbook: Promotion [AMOUNT]\n1.) Please download and signup for Fanatics Sportsbook, selecting \u201cJoin now\u201d and creating an account is easiest.\n2.) Skip the deposit unless instructed otherwise.\n\n[APP STORE LINK]"),
-  // Quinn's two FanDuel window texts, as he pasted them on Dec 16.
-  T("fd_zero_refund", "FanDuel refund to zero (Mon/Wed/Sat)", "verbatim",
-    "Hi there! Can you please login to Fanduel\n-Click the person icon in the top right\n-click withdraw\n-click refund\n-click refund\n-confirm refund\n\nAnd grab screenshot please! We want the balance to be zero!"),
-  T("wd_fd_all", "FanDuel withdraw all (has a promotion)", "verbatim",
-    "Hi there! Can you please login to FanDuel and withdraw all money\n\n- Select the person icon in the top right\n- withdrawal\n- blue withdraw button\n- select 100%\n- confirm withdraw"),
+    "Draft Kings Sportsbook: Promotion Bet $5 Get $150 Bonus Bets\n1.) Please download and signup for DraftKings Sportsbook, selecting the “Join now” and creating an account is easiest.\n2.) Skip the deposit unless instructed otherwise.\nhttps://apps.apple.com/us/app/draftkings-sports-casino/id1375031369"),
+  T("pack_hr", "Hard Rock signup", "verbatim",
+    "Hardrock Sportsbook: \"Up to $1,000\"\n1.) Please download and signup for Hardrock Sportsbook\n2.) Please select \"Bonus bet back up to $1,000\"\n3.) Please deposit $1,000 using Venmo\n\nhttps://apps.apple.com/us/app/hard-rock-bet-sportsbook/id1572525917?ppid=2489b8a2-0d67-4790-84dc-1f0b516a9244"),
+  T("pack_fanatics", "Fanatics signup", "verbatim",
+    "Fanatics Sportsbook: \"Up to $1,000\"\n1.) Please download and signup for Fanatics Sportsbook\n2.) Please select \"Up to $1,000\" gold promotion\n3.) Do not deposit\n\nhttps://apps.apple.com/us/app/fanatics-sports-casino/id1616738407"),
+  T("pack_czr", "Caesars signup", "verbatim",
+    "Caesars Sportsbook: Promotion $1, Double Your Winnings\n1.) Please Download and signup for Caesars Sportsbook\n2.) When it asks you to select a promotion, select the “bet $1, double your winnings 10x” promotion: \n3.) Go ahead and deposit $251 via Venmo / debit card\n\nhttps://apps.apple.com/us/app/caesars-sportsbook/id1413099571?ppid=c144c06d-284d-473a-940e-201852daf718"),
+  T("pack_br", "BetRivers signup", "verbatim",
+    "https://apps.apple.com/us/app/betrivers-casino-sportsbook/id1635357259\nNext, create an account for Betrivers here. No promo code needed. Don’t deposit any money into the app yet.\n\nFor Betrivers, make sure to spell all of your information exactly correct, or else they will not verify you right away."),
+  T("pack_hollywood", "Hollywood Casino signup", "verbatim",
+    "Hollywood casino: $500 Lossback\n1.) Please download and signup for the the Hollywood Casino\n2.) Please have ID ready to Verify your account https://apps.apple.com/us/app/hollywood-casino-real-money/id6736526782?ppid=bbfb7fa1-674a-4c25-b4eb-6be84e070ce7"),
+  T("pack_borgata", "Borgata signup", "verbatim",
+    "Borgata: $500 Casino Bonus\n1.) Please download and signup for the borgata\n2.) Please have ID ready to Verify your account https://apps.apple.com/us/app/borgata-casino-real-money/id756857928"),
+  T("pack_fanatics_casino", "Fanatics Casino signup", "verbatim",
+    "Fanatics Casino: $1,000 Casino Lossback\n1.) Please click the link listed above and signup for fanatics casino\n2.) Please click “Up to $1,000 Back in Casino Credit” promotion\n\nhttps://apps.apple.com/us/app/fanatics-sports-casino/id1616738407", "/guides/fanatics-casino-offer.jpg"),
+  T("pack_hr_casino", "Hard Rock Casino signup", "verbatim",
+    "Hardrock Casino: $1000 Casino Bonus\n1.) Please download and signup for the Hardrock\n2.) Please have ID ready to Verify your account"),
   T("wd_fd_refund", "FanDuel withdraw and refund (wrap-up)", "verbatim",
     "Hi there! Can you please login to FanDuel and withdraw all money\n\n- Select the person icon in the top right\n- withdrawal\n- blue withdraw button\n- select 100%\n- confirm withdraw\n\n**select withdrawal again\n-click refund \n-we want account balance to be zero!"),
   T("wd_dk", "DraftKings withdrawal", "verbatim",
-    "Hi there! Can you please login to DraftKings and withdraw all money\n\n- Click the person icon in the top right\n- Select withdraw\n- Select withdraw\n- Type in the amount \n- Confirm withdrawal"),
+    "Hi there! Can you please login to DraftKings and withdraw all money\n- Click the person icon in the top right\n- Select withdraw\n- Select withdraw\n- Type in the amount\n- Confirm withdrawal"),
   T("wd_tsb", "theScore withdrawal", "verbatim",
-    "Hi there! Can you please login to The Score Bet and withdraw all money\n\n- Click your initials in the top right\n- Click Withdraw\n- Withdraw the balance"),
+    "Hi there! Can you please login to The Score Bet and withdraw all money\n- Click your initials in the top right\n- Click Withdraw\n- Withdraw the balance"),
+  T("wd_mgm", "BetMGM withdrawal ($2,900)", "verbatim",
+    "Hi there! Can you please login to BET MGM and withdraw $2,900\n- Click \"profile\" in the bottom right\n- Click Withdraw\n- Withdraw $2,900"),
+  T("wd_br", "BetRivers withdrawal", "verbatim",
+    "Hi there! Can you please login to Bet Rivers and withdraw all money"),
   T("wd_czr", "Caesars withdrawal", "verbatim",
     "Hi there! Can you please login to Caesars and withdraw all money\n\n- Click your initials in the top right\n- Click Withdraw\n- Withdraw the balance"),
   T("wd_fanatics", "Fanatics withdrawal", "verbatim",
     "Hi there! Can you please login to Fanatics and withdraw all money\n\n- Select the person icon in the top right\n- withdrawal\n- select custom\n-type in full withdrawable amount \n- confirm withdraw"),
   T("wd_hr", "Hard Rock withdrawal", "verbatim",
     "Hi there! Can you please login to Hardrock and withdraw all money\n\n- Select the account icon in the bottom right\n- withdraw\n- type in full balance\n- withdraw all money"),
-  T("wd_mgm", "BetMGM withdrawal", "verbatim",
-    "Hi there! Can you please login to BET MGM and withdraw all money\n\n- Click \"account\" in the bottom right\n- Click Withdraw\n- Withdraw the balance"),
 ].map(t => [t.id, t]));
 
 /** Fills {DAY} with the window's weekday and {NEXT_DAY} with a short date. */
@@ -277,25 +292,31 @@ export const GROUPS: { id: StepId; title: string; templateId: string; purpose: s
     purpose: "FanDuel pays a deposit match on Tuesdays, Thursdays and Sundays during days 8 to 30. Refunding the day before (Monday, Wednesday, Saturday) gets the balance to $0, so the same money can go back in for the match." },
   { id: "fd_window", timed: true, title: "FanDuel promo check", templateId: "proof_tts",
     purpose: "Tuesday, Thursday and Sunday on days 8 to 30 are when FanDuel and DraftKings post promos. The screen recording shows which offers this client actually got." },
-  { id: "fd_promo", pick: true, title: "FanDuel promotion", templateId: "wd_fd_all",
+  { id: "fd_promo", pick: true, title: "FanDuel promotion: withdraw", templateId: "wd_fd_all",
     purpose: "The Tuesday, Thursday and Sunday text for clients you know got a promotion. Text only the ones who have one." },
+  { id: "fd_deposit", pick: true, title: "FanDuel promotion: deposit", templateId: "dm_fd",
+    purpose: "What you send when they respond on a Tuesday, Thursday or Sunday: opt in to the deposit match and deposit. Text only the ones who have a promotion." },
   { id: "tsb_rfb", title: "Ready for theScore", templateId: "pack_tsb",
     purpose: "theScore's $1K risk-free bet is the next offer after the Day 1 FanDuel bet." },
   { id: "tsb_match", timed: true, title: "theScore $250 match", templateId: "dm_tsb",
     purpose: "theScore posts a $250 deposit match 3 days after the risk-free bet." },
   { id: "hard_rock", title: "Ready for Hard Rock", templateId: "pack_hr",
-    purpose: "The softer books get layered in later. Hard Rock's $1,500 risk-free bet starts around day 16." },
+    purpose: "The softer books get layered in later. Hard Rock (bonus bet back up to $1,000) starts around day 16." },
   { id: "fanatics", title: "Ready for Fanatics", templateId: "pack_fanatics",
-    purpose: "The softer books get layered in later. Fanatics starts around day 23." },
+    purpose: "The softer books get layered in later. Fanatics (up to $1,000 promotion) starts around day 23." },
   { id: "caesars", title: "Ready for Caesars", templateId: "pack_czr",
     purpose: "The softer books get layered in later. Caesars' $250 boost is usually the last promo, from day 26." },
   { id: "wrap", title: "Wrap-up", templateId: "wd_fd_refund",
     purpose: "Day 30 ends the FanDuel window. Pull the money out of every book, starting with FanDuel, then send the closeout." },
 ];
 
-/** Every saved text for one client: the everyday ones first, then withdrawals for the books they have. */
-export function libraryFor(books: string[]): string[] {
+/** Online casino offers exist only in these states. */
+const CASINO_STATES = new Set(["NJ", "PA", "MI", "WV"]);
+
+/** Every saved text for one client: the everyday ones first, then withdrawals for the books they have, then signups. */
+export function libraryFor(books: string[], state?: string | null): string[] {
   const has = (b: string) => books.includes(b);
+  const casino = CASINO_STATES.has((state || "").trim().toUpperCase());
   return [
     "proof_tts", "proof_ask", "fd_zero_refund", "wd_fd_all", "dm_fd", "dm_tsb",
     "wd_fd_refund",
@@ -305,6 +326,8 @@ export function libraryFor(books: string[]): string[] {
     ...(has("Fanatics") ? ["wd_fanatics"] : []),
     ...(has("Caesars") ? ["wd_czr"] : []),
     ...(has("BetMGM") ? ["wd_mgm"] : []),
-    "pack_tsb", "pack_hr", "pack_fanatics", "pack_czr",
+    ...(has("BetRivers") ? ["wd_br"] : []),
+    "pack_tsb", "pack_hr", "pack_fanatics", "pack_czr", "pack_br",
+    ...(casino ? ["pack_hollywood", "pack_borgata", "pack_fanatics_casino", "pack_hr_casino"] : []),
   ];
 }
