@@ -51,7 +51,8 @@ export async function loadOps(t: string) {
     const cad = cadenceFor(plays, t);
     const s = sumBy.get(c.id);
     const owes = n(s?.loan_outstanding) + n(s?.your_share) - n(s?.received);
-    const lead = !cad.startedOn;
+    // A client with any logged play (FanDuel or not, e.g. casino-only) is past onboarding.
+    const lead = !cad.startedOn && !(raw || []).some(p => p.status !== "sent");
     const todo = lead ? [] : tasksForToday(cad, plays, t).filter(tk => !tk.done && !marks.has(markKey(c.id, tk.kind, tk.dueOn)));
     // Same rule as Money → Collect.
     const collect = owes > 0.5 && c.status === "active" && (cad.lane === "wrap" || cad.lane === "quiet" || (cad.day != null && cad.day >= PROMO_LAST_DAY));

@@ -111,7 +111,7 @@ export default function OnboardingPage() {
         bet: { done: !!cad.startedOn, date: cad.startedOn, auto: true },
       };
       const others = Array.from(new Set(ps.filter(p => p.status !== "sent").flatMap(p => offerBooksOf(p)))).filter(b => b !== "FanDuel");
-      return { c, steps, current: STEPS.find(s => !steps[s.key].done)?.key || null, formSent: formSent.get(c.id) || null, others, live: !!cad.startedOn, startedOn: cad.startedOn };
+      return { c, steps, current: STEPS.find(s => !steps[s.key].done)?.key || null, formSent: formSent.get(c.id) || null, others, live: !!cad.startedOn || ps.some(p => p.status !== "sent"), startedOn: cad.startedOn };
     });
   }, [clients, plays, marks, funding, books, formSent, t]);
 
