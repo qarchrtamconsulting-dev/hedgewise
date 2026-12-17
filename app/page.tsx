@@ -38,6 +38,24 @@ const longDate = (iso: string) => {
 };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** Messages can't be opened with a picture attached, so the picture is copied here and pasted into the text. */
+async function copyPicture(src: string): Promise<boolean> {
+  try {
+    const png = (async () => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext("2d")!.drawImage(img, 0, 0);
+      return await new Promise<Blob>((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error("no picture"))), "image/png"));
+    })();
+    // Safari needs the write to start inside the tap, so the picture is handed over as a promise.
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png } as any)]);
+    return true;
+  } catch { return false; }
+}
+
 const Check = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
 );
@@ -138,7 +156,7 @@ export default function Home() {
     const order: Record<Phase, number> = { due: 0, later: 1, todo: 2, waiting: 3 };
     members.sort((a, b) => order[a.st.phase] - order[b.st.phase]);
     return { ...g, members, due: members.filter(m => m.st.phase === "due").length, later: members.filter(m => m.st.phase === "later").length, texted: members.filter(m => m.st.phase === "waiting").length };
-  }).filter(g => g.members.length).sort((a, b) => Number(!!b.timed && b.due > 0) - Number(!!a.timed && a.due > 0) || Number(b.due > 0) - Number(a.due > 0)), [rows]);
+  }).filter(g => g.members.length).sort((a, b) => Number(!!b.timed && b.due > 0) - Number(!!a.timed && a.due > 0) || Number(!!b.pick) - Number(!!a.pick) || Number(b.due > 0) - Number(a.due > 0)), [rows]);
 
   const mark = useCallback(async (clientId: string, st: Step) => {
     const m: Mark = { client_id: clientId, kind: kindOf(st.id), due_on: st.on || t, status: "texted", created_at: new Date().toISOString() };
@@ -255,7 +273,7 @@ export default function Home() {
                 <span className="hq-group-n">{g.due || g.members.length}</span>
                 <span className="hq-group-t">{g.title}</span>
                 <span className="hq-group-s">
-                  {g.due ? (g.timed ? `${g.due} to text today` : `${g.due} open`) : g.later ? `Goes out ${(g.id === "fd_zero" ? weekdayName(addDays(win, -1)) : weekdayName(win))}` : "All texted"}
+                  {g.pick ? "Text the ones who have one" : g.due ? (g.timed ? `${g.due} to text today` : `${g.due} open`) : g.later ? `Goes out ${(g.id === "fd_zero" ? weekdayName(addDays(win, -1)) : weekdayName(win))}` : "All texted"}
                   {g.texted && (g.due || g.later) ? ` · ${g.texted} texted` : ""}
                 </span>
               </button>
@@ -359,7 +377,7 @@ export default function Home() {
 
       {group && (
         <GroupSheet
-          key={group.id} title={group.title} purpose={group.purpose} templateId={group.templateId}
+          key={group.id} title={group.title} purpose={group.purpose} templateId={group.templateId} pick={!!group.pick}
           members={group.members} t={t} win={win} raw={textOf(group.templateId)} edited={overrides[group.templateId] != null}
           onMark={mark} onUndo={unmark} onSave={saveText} onClose={() => setOpenGroup(null)}
         />
@@ -379,6 +397,9 @@ function StepChip({ r, st, t, win, text, onMark, onFix }: {
   const cls = `hq-chip ${st.phase}${st.phase === "due" && st.timed ? " timed" : ""}`;
   if (blanksIn(body).length) return <button type="button" className={cls} title="This text has blanks to fill in first" onClick={onFix}>{st.label} · finish text</button>;
   const tail = st.phase === "waiting" && st.texted ? ` · ${textedLabel(st.texted, t).replace(/^Texted /, "")}` : st.phase === "later" && st.on ? ` · ${shortDay(st.id === "fd_zero" ? addDays(st.on, -1) : st.on).slice(0, 3)}` : "";
+  if (st.templateId && TEMPLATES[st.templateId]?.image) {
+    return <button type="button" className={cls} title="This text goes with a picture" onClick={onFix}>{st.phase === "waiting" && <Check />}{st.label}{tail}</button>;
+  }
   return (
     <a href={smsHref(r.c.phone, body)} className={cls} title={st.why} onClick={() => onMark(r.c.id, st)}>
       {st.phase === "waiting" && <Check />}{st.label}{tail}
@@ -408,8 +429,8 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
 }
 
 // ── A group: the reason, the text, and everyone in it ──
-function GroupSheet({ title, purpose, templateId, members, t, win, raw, edited, onMark, onUndo, onSave, onClose }: {
-  title: string; purpose: string; templateId: string; members: { r: Row; st: StepView }[]; t: string; win: string; raw: string; edited: boolean;
+function GroupSheet({ title, purpose, templateId, pick, members, t, win, raw, edited, onMark, onUndo, onSave, onClose }: {
+  title: string; purpose: string; templateId: string; pick: boolean; members: { r: Row; st: StepView }[]; t: string; win: string; raw: string; edited: boolean;
   onMark: (clientId: string, st: Step) => void; onUndo: (clientId: string, st: Step) => void;
   onSave: (templateId: string, value: string | null) => void; onClose: () => void;
 }) {
@@ -421,7 +442,8 @@ function GroupSheet({ title, purpose, templateId, members, t, win, raw, edited, 
   const blanks = blanksIn(body);
   const sendable = members.filter(m => m.r.c.phone);
   const done = sendable.filter(m => m.st.phase === "waiting").length;
-  const next = blanks.length ? null : sendable.find(m => m.st.phase !== "waiting") || null;
+  // A pick group has no step-through button: only some of these clients get the text.
+  const next = blanks.length || pick ? null : sendable.find(m => m.st.phase !== "waiting") || null;
   const later = members.length > 0 && members.every(m => m.st.phase === "later" || m.st.phase === "waiting") && members.some(m => m.st.phase === "later");
   const status = edited ? "Edited by you" : tpl?.status === "draft" ? "Draft wording" : "Your wording";
 
@@ -453,13 +475,15 @@ function GroupSheet({ title, purpose, templateId, members, t, win, raw, edited, 
         </div>
       )}
 
+      {tpl?.image && <Picture src={tpl.image} />}
+
       {blanks.length > 0 && <p className="hq-warn">This text still has {blanks.join(" and ")} in it. Edit the wording to fill that in, then it can be sent.</p>}
 
       {next ? (
         <a className="hq-cta" href={smsHref(next.r.c.phone, body)} onClick={() => onMark(next.r.c.id, next.st)}>
           Text {firstName(next.r.c.name)} · {done + 1} of {sendable.length}
         </a>
-      ) : !blanks.length ? (
+      ) : !blanks.length && !pick ? (
         <div className="hq-cta done">{sendable.length ? `All ${sendable.length} texted` : "No phone numbers saved"}</div>
       ) : null}
 
@@ -482,6 +506,25 @@ function GroupSheet({ title, purpose, templateId, members, t, win, raw, edited, 
   );
 }
 
+// ── The picture that goes with a text ──
+function Picture({ src }: { src: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  return (
+    <div className="hq-pic">
+      <img src={src} alt="The picture that goes with this text" />
+      <div className="hq-pic-side">
+        <p className="hq-why">This text goes with a picture. Messages can't open with one attached, so copy it here once, then paste it into each text.</p>
+        <button type="button" className="btn-ghost hq-textbtn" onClick={async () => setState((await copyPicture(src)) ? "copied" : "failed")}>{state === "copied" ? "Picture copied" : "Copy picture"}</button>
+        {state === "failed" && <p className="hq-warn">Couldn't copy it. Press and hold the picture, then choose Copy.</p>}
+      </div>
+    </div>
+  );
+}
+function CopyPic({ src }: { src: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  return <button type="button" className="hq-linkbtn" onClick={async () => setState((await copyPicture(src)) ? "copied" : "failed")}>{state === "copied" ? "Picture copied" : state === "failed" ? "Couldn't copy" : "Copy picture"}</button>;
+}
+
 // ── Every saved text, for one client ──
 function ClientSheet({ r, win, textOf, onClose }: { r: Row; win: string; textOf: (templateId: string) => string; onClose: () => void }) {
   const ids = libraryFor(r.s.books).filter(id => TEMPLATES[id]);
@@ -498,9 +541,12 @@ function ClientSheet({ r, win, textOf, onClose }: { r: Row; win: string; textOf:
                 <span className="hq-name">{TEMPLATES[id].title}</span>
                 <span className="hq-meta hq-clip">{body.split("\n")[0]}</span>
               </span>
-              {blanks.length ? <span className="hq-meta">Needs wording</span>
-                : r.c.phone ? <a className="btn-ghost hq-textbtn" href={smsHref(r.c.phone, body)}>Text</a>
-                  : null}
+              <span className="hq-rowact">
+                {TEMPLATES[id].image && <CopyPic src={TEMPLATES[id].image!} />}
+                {blanks.length ? <span className="hq-meta">Needs wording</span>
+                  : r.c.phone ? <a className="btn-ghost hq-textbtn" href={smsHref(r.c.phone, body)}>Text</a>
+                    : null}
+              </span>
             </li>
           );
         })}

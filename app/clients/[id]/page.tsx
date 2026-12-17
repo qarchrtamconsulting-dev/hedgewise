@@ -198,7 +198,7 @@ function EditClient({ client, onSaved }: { client: Client; onSaved: () => void }
 
 // ─── Plays ─────────────────────────────────────────────────────
 function Plays({ client, plays, legsBy, startedOn, reload }: { client: Client; plays: Play[]; legsBy: Map<string, Leg[]>; startedOn: string | null; reload: () => void }) {
-  const [filter, setFilter] = useState<"open" | "settled" | "all">(plays.some(p => p.status === "open" || p.status === "sent") ? "open" : "all");
+  const [filter, setFilter] = useState<"open" | "settled" | "all">("all");   // every play by default (Quinn, Dec 16)
   const [adding, setAdding] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   // "Open" also shows plays that were sent but not confirmed yet.

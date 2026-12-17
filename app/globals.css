@@ -881,6 +881,10 @@ a.hq-name:hover { text-decoration: underline; }
 .hq-members li > .hq-meta { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .hq-textbtn { display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px; font-size: 13px; }
 .hq-lib { display: flex; flex-direction: column; min-width: 0; }
+.hq-rowact { display: inline-flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+.hq-pic { display: flex; gap: 12px; align-items: flex-start; }
+.hq-pic img { width: 92px; height: auto; flex: 0 0 auto; border-radius: 10px; border: 1px solid var(--border-strong); }
+.hq-pic-side { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
 .hq-clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 
 @media (min-width: 721px) {

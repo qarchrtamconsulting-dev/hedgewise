@@ -6,9 +6,10 @@
 //  Day 2+       theScore Bet $1K risk-free bet (signup pack)
 //  RFB + 3 days theScore $250 deposit match
 //  Days 8–30    FanDuel pays a deposit match on Tue/Thu/Sun. Two beats per window:
-//                 the day before (Mon/Wed/Sat): FanDuel withdrawal, so the balance is $0 and the
+//                 the day before (Mon/Wed/Sat): FanDuel refund to $0 with a screenshot, so the
 //                 same money can go back in for the match;
-//                 the day itself: promo check (FanDuel rewards screen recording + DraftKings screenshot)
+//                 the day itself: promo check (FanDuel rewards screen recording + DraftKings screenshot),
+//                 then the withdraw-all text for the clients Quinn knows got a promotion
 //  Day 16+      Hard Rock $1,500 risk-free bet
 //  Day 23+      Fanatics bet match
 //  Day 26+      Caesars $250 boost
@@ -84,7 +85,7 @@ const dateOf = (p: RawPlay) => {
 };
 
 // ── Steps ──
-export type StepId = "day1" | "tsb_rfb" | "tsb_match" | "fd_zero" | "fd_window" | "hard_rock" | "fanatics" | "caesars" | "wrap";
+export type StepId = "day1" | "tsb_rfb" | "tsb_match" | "fd_zero" | "fd_window" | "fd_promo" | "hard_rock" | "fanatics" | "caesars" | "wrap";
 
 export interface Step {
   id: StepId;
@@ -183,9 +184,11 @@ export function clientState(raw: RawPlay[], today: string): ClientState {
   const zeroOn = addDays(win, -1);
   if (inWindow && !windowLogged && untilWin === 0) {
     steps.push({ id: "fd_window", label: "FanDuel promo check", why: `Deposit match day · day ${winDay}`, templateId: "proof_tts", on: win, timed: true });
+    // Only for the clients who turn out to have a promotion today; Quinn picks them.
+    steps.push({ id: "fd_promo", label: "FanDuel promotion", why: `If they have one today · day ${winDay}`, templateId: "wd_fd_all", on: win });
   }
   if (inWindow && !windowLogged && untilWin === 1) {
-    steps.push({ id: "fd_zero", label: "FanDuel withdrawal", why: `To $0 before ${weekdayName(win)}'s deposit match`, templateId: "wd_fd_refund", on: win, timed: true });
+    steps.push({ id: "fd_zero", label: "FanDuel withdrawal", why: `To $0 before ${weekdayName(win)}'s deposit match`, templateId: "fd_zero_refund", on: win, timed: true });
   }
   if (day != null && day >= HARD_ROCK_DAY && !played["Hard Rock"]) {
     steps.push({ id: "hard_rock", label: "Hard Rock signup", why: `$1,500 risk-free bet · day ${day}`, templateId: "pack_hr" });
@@ -203,7 +206,7 @@ export function clientState(raw: RawPlay[], today: string): ClientState {
     steps.push({ id: "fd_window", label: "FanDuel promo check", why: `${weekdayName(win)} · day ${winDay}`, templateId: "proof_tts", upcoming: true, on: win });
   }
   if (inWindow && !windowLogged && untilWin >= 2) {
-    steps.push({ id: "fd_zero", label: "FanDuel withdrawal", why: `${weekdayName(zeroOn)}, before ${weekdayName(win)}'s deposit match`, templateId: "wd_fd_refund", upcoming: true, on: win });
+    steps.push({ id: "fd_zero", label: "FanDuel withdrawal", why: `${weekdayName(zeroOn)}, before ${weekdayName(win)}'s deposit match`, templateId: "fd_zero_refund", upcoming: true, on: win });
   }
 
   if (day === WINDOW_LAST_DAY - 1 || day === WINDOW_LAST_DAY) alerts.push("FanDuel window closes within 24h");
@@ -214,9 +217,13 @@ export function clientState(raw: RawPlay[], today: string): ClientState {
 
 // ── Texts ──
 // verbatim = Quinn's exact wording; secondhand = his text as quoted by another bot; draft = written for him, not signed off.
-export interface Template { id: string; title: string; status: "verbatim" | "secondhand" | "draft"; text: string }
+export interface Template {
+  id: string; title: string; status: "verbatim" | "secondhand" | "draft"; text: string;
+  /** A picture that goes out with the text (path under /public). Messages can't be opened with one attached, so it is copied and pasted in. */
+  image?: string;
+}
 
-const T = (id: string, title: string, status: Template["status"], text: string): Template => ({ id, title, status, text });
+const T = (id: string, title: string, status: Template["status"], text: string, image?: string): Template => ({ id, title, status, text, ...(image ? { image } : {}) });
 
 export const TEMPLATES: Record<string, Template> = Object.fromEntries([
   T("proof_tts", "Tue/Thu/Sun promo check", "secondhand",
@@ -225,8 +232,8 @@ export const TEMPLATES: Record<string, Template> = Object.fromEntries([
   T("heads_up", "Nothing today", "draft", "Nothing today, next play around {NEXT_DAY}!"),
   T("dm_fd", "FanDuel deposit match", "secondhand",
     "In FanDuel:\n-Click \"opt in\" to the deposit match\n-Click Green deposit now button\n-Deposit $500 into FanDuel"),
-  T("dm_tsb", "theScore deposit match", "draft",
-    "In The Score Bet:\n-Click \"opt in\" to the deposit match\n-Click Green deposit now button\n-Deposit $250 into The Score Bet"),
+  T("dm_tsb", "theScore deposit match", "verbatim",
+    "Hi there! can you please login to score bet and look for this deposit match", "/guides/thescore-deposit-match.jpg"),
   T("pack_tsb", "theScore Bet signup", "verbatim",
     "The Score Bet: Promotion: $1K Risk Free Bet\n1.) Please press the link below to Download and signup for The Score Bet\n- Please Deposit $1,000 from Venmo / debit card\n\nhttps://apps.apple.com/us/app/thescore-bet-sportsbook-casino/id6463805689"),
   T("pack_czr", "Caesars signup", "verbatim",
@@ -237,7 +244,12 @@ export const TEMPLATES: Record<string, Template> = Object.fromEntries([
     "Hard Rock Sportsbook: Promotion: $1,500 Risk Free Bet\n1.) Please download and signup for Hard Rock Bet, selecting \u201cJoin now\u201d and creating an account is easiest.\n2.) After signup please deposit $1,500 from Venmo / debit card\n\n[APP STORE LINK]"),
   T("pack_fanatics", "Fanatics signup", "draft",
     "Fanatics Sportsbook: Promotion [AMOUNT]\n1.) Please download and signup for Fanatics Sportsbook, selecting \u201cJoin now\u201d and creating an account is easiest.\n2.) Skip the deposit unless instructed otherwise.\n\n[APP STORE LINK]"),
-  T("wd_fd_refund", "FanDuel withdrawal (refund to zero)", "verbatim",
+  // Quinn's two FanDuel window texts, as he pasted them on Dec 16.
+  T("fd_zero_refund", "FanDuel refund to zero (Mon/Wed/Sat)", "verbatim",
+    "Hi there! Can you please login to Fanduel\n-Click the person icon in the top right\n-click withdraw\n-click refund\n-click refund\n-confirm refund\n\nAnd grab screenshot please! We want the balance to be zero!"),
+  T("wd_fd_all", "FanDuel withdraw all (has a promotion)", "verbatim",
+    "Hi there! Can you please login to FanDuel and withdraw all money\n\n- Select the person icon in the top right\n- withdrawal\n- blue withdraw button\n- select 100%\n- confirm withdraw"),
+  T("wd_fd_refund", "FanDuel withdraw and refund (wrap-up)", "verbatim",
     "Hi there! Can you please login to FanDuel and withdraw all money\n\n- Select the person icon in the top right\n- withdrawal\n- blue withdraw button\n- select 100%\n- confirm withdraw\n\n**select withdrawal again\n-click refund \n-we want account balance to be zero!"),
   T("wd_dk", "DraftKings withdrawal", "verbatim",
     "Hi there! Can you please login to DraftKings and withdraw all money\n\n- Click the person icon in the top right\n- Select withdraw\n- Select withdraw\n- Type in the amount \n- Confirm withdrawal"),
@@ -260,11 +272,13 @@ export const fillText = (text: string, windowOn: string) =>
 export const blanksIn = (text: string) => Array.from(new Set(text.match(/\[[A-Z][A-Z ]+\]/g) || []));
 
 /** One-tap groups: every client who is at this step right now, with the reason the step exists. */
-export const GROUPS: { id: StepId; title: string; templateId: string; purpose: string; timed?: boolean }[] = [
-  { id: "fd_zero", timed: true, title: "FanDuel withdrawal", templateId: "wd_fd_refund",
-    purpose: "FanDuel pays a deposit match on Tuesdays, Thursdays and Sundays during days 8 to 30. Withdrawing the day before gets the balance to $0, so the same money can go back in for the match." },
+export const GROUPS: { id: StepId; title: string; templateId: string; purpose: string; timed?: boolean; pick?: boolean }[] = [
+  { id: "fd_zero", timed: true, title: "FanDuel withdrawal", templateId: "fd_zero_refund",
+    purpose: "FanDuel pays a deposit match on Tuesdays, Thursdays and Sundays during days 8 to 30. Refunding the day before (Monday, Wednesday, Saturday) gets the balance to $0, so the same money can go back in for the match." },
   { id: "fd_window", timed: true, title: "FanDuel promo check", templateId: "proof_tts",
     purpose: "Tuesday, Thursday and Sunday on days 8 to 30 are when FanDuel and DraftKings post promos. The screen recording shows which offers this client actually got." },
+  { id: "fd_promo", pick: true, title: "FanDuel promotion", templateId: "wd_fd_all",
+    purpose: "The Tuesday, Thursday and Sunday text for clients you know got a promotion. Text only the ones who have one." },
   { id: "tsb_rfb", title: "Ready for theScore", templateId: "pack_tsb",
     purpose: "theScore's $1K risk-free bet is the next offer after the Day 1 FanDuel bet." },
   { id: "tsb_match", timed: true, title: "theScore $250 match", templateId: "dm_tsb",
@@ -283,7 +297,7 @@ export const GROUPS: { id: StepId; title: string; templateId: string; purpose: s
 export function libraryFor(books: string[]): string[] {
   const has = (b: string) => books.includes(b);
   return [
-    "proof_tts", "proof_ask", "dm_fd", "dm_tsb",
+    "proof_tts", "proof_ask", "fd_zero_refund", "wd_fd_all", "dm_fd", "dm_tsb",
     "wd_fd_refund",
     ...(has("DraftKings") ? ["wd_dk"] : []),
     ...(has("theScore Bet") ? ["wd_tsb"] : []),
