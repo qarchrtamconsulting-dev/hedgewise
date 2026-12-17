@@ -8,7 +8,8 @@ interface Hit { kind: "Client" | "Find" | "Page"; label: string; sub?: string; g
 interface C { id: string; name: string; status: string | null }
 
 const PAGES: { label: string; href: string; words: string }[] = [
-  { label: "Board", href: "/", words: "board home clients due" },
+  { label: "Home", href: "/", words: "home today next texts groups dashboard" },
+  { label: "Board", href: "/board", words: "board clients due books" },
   { label: "Find a game", href: "/tools", words: "find tools games odds" },
   { label: "Money", href: "/money", words: "money collect owed payments referrals" },
   { label: "Clients", href: "/clients", words: "clients roster" },

@@ -8,12 +8,13 @@ import { today } from "@/lib/db";
 import { loadOps } from "@/lib/ops";
 
 const PRIMARY = [
-  { href: "/", label: "Board", count: "due" as const },
+  { href: "/", label: "Home" },
   { href: "/clients", label: "Clients" },
-  { href: "/tools", label: "Find" },
   { href: "/money", label: "Money", count: "collect" as const },
 ];
 const MORE = [
+  { href: "/board", label: "Board", count: "due" as const },
+  { href: "/tools", label: "Find a game" },
   { href: "/promos", label: "Promos" },
   { href: "/today", label: "Today checklist" },
   { href: "/onboarding", label: "Onboarding", count: "leads" as const },

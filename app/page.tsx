@@ -1,260 +1,502 @@
 "use client";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { money0, today } from "@/lib/db";
-import { getDb } from "@/lib/db";
-import { KIND_ORDER, SendKind, appsFor, dayLabel, screenshotText, weekOneStep } from "@/lib/cadence";
-import { BOARD_BOOKS, BookCell, OpsEntry, bookCells, bookShort, loadOps, taskBook } from "@/lib/ops";
+import { Client, ClientSummary, fetchAll, getDb, money0, today } from "@/lib/db";
+import {
+  ClientState, GROUPS, PLAYED_BOOKS, RawPlay, Step, StepId, TEMPLATES, addDays, blanksIn, clientState,
+  fillText, libraryFor, nextWindow, shortDay, weekdayName,
+} from "@/lib/command";
 
-const first = (name: string) => name.split(" ")[0];
+// ── Shapes ──
+interface Mark { client_id: string; kind: string; due_on: string; status: string; created_at: string }
+interface PlayRow extends RawPlay { id: string; client_id: string }
+interface CalcRow { id: string; client_id: string; promo: string | null; placed_on: string | null; profit: number | null; client_share: number | null; status: string }
+
+/** due = text it now · waiting = texted, nothing logged yet · later = belongs to a coming day · todo = no saved text (Day 1 bet) */
+type Phase = "due" | "waiting" | "later" | "todo";
+interface StepView extends Step { phase: Phase; texted: Mark | null }
+interface Row { c: Client; s: ClientState; owes: number; steps: StepView[] }
+
+// A step texted in the last few days counts as waiting on the client; after that it comes back as due.
+const WAIT_DAYS = 3;
+const kindOf = (id: StepId) => `hq_${id}`;
+const num = (x: any) => Number(x) || 0;
+const firstName = (name: string) => name.trim().split(/\s+/)[0];
 const smsHref = (phone: string | null | undefined, body: string) => {
   let digits = (phone || "").replace(/[^\d+]/g, "");
   if (/^\d{10}$/.test(digits)) digits = `+1${digits}`;
   return `sms:${digits}?&body=${encodeURIComponent(body)}`;
 };
-const findHref = (clientId: string, book: string) => `/tools?client=${encodeURIComponent(clientId)}&book=${encodeURIComponent(book)}`;
-const wd3 = (iso: string) => dayLabel(iso).slice(0, 3);
-
-type Group = "due" | "leads" | "running" | "collect" | "quiet";
-const GROUPS: { key: Group; title: string }[] = [
-  { key: "due", title: "Due now" },
-  { key: "leads", title: "Getting started" },
-  { key: "running", title: "Running" },
-  { key: "collect", title: "Collect" },
-  { key: "quiet", title: "Gone quiet" },
-];
-const FILTERS: { key: "all" | Group; label: string }[] = [
-  { key: "all", label: "All" }, { key: "due", label: "Due now" }, { key: "leads", label: "Getting started" },
-  { key: "running", label: "Running" }, { key: "collect", label: "Collect" }, { key: "quiet", label: "Gone quiet" },
-];
-
-function groupOf(e: OpsEntry): Group {
-  if (e.lead) return "leads";
-  if (e.todo.length) return "due";
-  if (e.cad.lane === "quiet") return "quiet";
-  if (e.collect) return "collect";
-  return "running";
-}
-
-interface Next { title: string; sub?: string; tone?: "hot" | "warn" }
-function nextOf(e: OpsEntry, t: string): Next {
-  const openBets = e.raw.filter(p => p.status === "open").length;
-  const unconfirmed = e.raw.filter(p => p.status === "sent").length;
-  const bets = [openBets ? `${openBets} open bet${openBets === 1 ? "" : "s"}` : "", unconfirmed ? `${unconfirmed} to confirm` : ""].filter(Boolean).join(" · ");
-  if (e.lead) return { title: "Finish onboarding", sub: "No FanDuel bet yet" };
-  if (e.todo.length) {
-    const top = e.todo[0];
-    const also = e.todo.slice(1).map(x => x.title).join(", ");
-    return {
-      title: `${top.title}${top.lateDays ? ` · from ${wd3(top.dueOn)}` : ""}`,
-      sub: also ? `Also: ${also}` : bets || top.detail,
-      tone: top.kind === "fd_promo" || top.kind === "fd_check_in" ? "hot" : undefined,
-    };
-  }
-  switch (e.cad.lane) {
-    case "quiet": return { title: e.cad.lastPlay ? `No play since ${dayLabel(e.cad.lastPlay)}` : "No plays yet", sub: bets || undefined, tone: "warn" };
-    case "promo": return { title: e.cad.nextPromoOn ? `$500 promo ${e.cad.nextPromoOn === t ? "today" : wd3(e.cad.nextPromoOn)}` : "No $500 promo left", sub: bets || "Nothing due today" };
-    case "week1": return { title: (e.cad.day || 0) < 1 ? `Starts ${dayLabel(e.cad.startedOn!)}` : `Week 1 · ${weekOneStep(e.cad.day!)}`, sub: bets || "Nothing due today" };
-    case "wrap": return { title: e.owes > 0.5 ? `Collect ${money0(e.owes)}` : "Settled up", sub: bets || (e.cad.lastPlay ? `Last play ${dayLabel(e.cad.lastPlay)}` : undefined) };
-    default: return { title: "—" };
-  }
-}
-
-const CELL_LABEL: Record<BookCell["state"], (c: BookCell) => string> = {
-  open: c => (c.open > 1 ? `${c.open} open` : "open"),
-  sent: () => "confirm",
-  next: () => "next",
-  done: c => (c.offers > 1 ? `✓${c.offers}` : "✓"),
-  used: () => "·",
-  none: () => "",
+const localDay = (iso: string) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const textedLabel = (m: Mark, t: string) => {
+  const d = localDay(m.created_at);
+  return d === t ? `Texted ${new Date(m.created_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : `Texted ${shortDay(d).slice(0, 3)}`;
 };
+const longDate = (iso: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+};
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export default function BoardPage() {
+const Check = () => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+);
+const Dots = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+);
+const Close = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+);
+
+export default function Home() {
   const t = today();
-  const [entries, setEntries] = useState<OpsEntry[] | null>(null);
+  const win = nextWindow(t);
+  const [clients, setClients] = useState<Client[]>([]);
+  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const [sums, setSums] = useState<ClientSummary[]>([]);
+  const [plays, setPlays] = useState<PlayRow[]>([]);
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const [calc, setCalc] = useState<CalcRow[]>([]);
+  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [ready, setReady] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"all" | Group>("all");
-  const [openCell, setOpenCell] = useState<{ id: string; book: string } | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const [show, setShow] = useState<"due" | "all">("due");
+  const [openGroup, setOpenGroup] = useState<StepId | null>(null);
+  const [openClient, setOpenClient] = useState<string | null>(null);
+  const [selDay, setSelDay] = useState<string | null>(null);
+  const loadedAt = useRef(0);
 
   const load = useCallback(async () => {
     try {
-      const { entries } = await loadOps(t);
-      setEntries(entries);
-    } catch (e: any) { setErr(e?.message || String(e)); }
+      const db = await getDb();
+      const all = await fetchAll<Client>((a, b) => db.from("clients").select("id,name,phone,email,state,split,status,referred_by,notes,approved_books").order("name").range(a, b));
+      const active = all.filter(c => c.status === "active");
+      const ids = active.map(c => c.id);
+      const [su, ps, ms, tp, pc] = await Promise.all([
+        fetchAll<ClientSummary>((a, b) => db.from("client_summary").select("*").order("client_id").range(a, b)),
+        ids.length
+          ? fetchAll<PlayRow>((a, b) => db.from("plays").select("id,client_id,status,promo,book,placed_on,legs(book,side,event_time)").in("client_id", ids).neq("status", "void").order("id").range(a, b))
+          : Promise.resolve([] as PlayRow[]),
+        fetchAll<Mark>((a, b) => db.from("task_marks").select("client_id,kind,due_on,status,created_at").like("kind", "hq_%").gte("due_on", addDays(t, -14)).order("created_at").range(a, b)),
+        db.from("app_settings").select("key,value").like("key", "hq_tpl_%"),
+        fetchAll<CalcRow>((a, b) => db.from("play_calc").select("id,client_id,promo,placed_on,profit,client_share,status").gte("placed_on", addDays(t, -29)).neq("status", "void").order("placed_on", { ascending: false }).order("id").range(a, b)),
+      ]);
+      const ov: Record<string, string> = {};
+      ((tp as any).data || []).forEach((r: { key: string; value: string }) => { ov[r.key.replace(/^hq_tpl_/, "")] = r.value; });
+      setClients(active); setNames(new Map(all.map(c => [c.id, c.name]))); setSums(su); setPlays(ps); setMarks(ms); setCalc(pc); setOverrides(ov);
+      setErr(null); setReady(true);
+      loadedAt.current = Date.now();
+    } catch (e: any) {
+      setErr(e?.message || String(e)); setReady(true);
+    }
   }, [t]);
+
   useEffect(() => { load(); }, [load]);
+  // Coming back from Messages: refresh if the numbers are more than a minute old.
   useEffect(() => {
-    const f = () => load();
-    window.addEventListener("focus", f);
-    return () => window.removeEventListener("focus", f);
+    const onShow = () => { if (document.visibilityState === "visible" && Date.now() - loadedAt.current > 60_000) load(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
   }, [load]);
 
-  const rows = useMemo(() => {
-    const list = (entries || []).map(e => ({ e, g: groupOf(e), cells: bookCells(e), next: nextOf(e, t) }));
-    const rank = (e: OpsEntry) => (e.todo.length ? Math.min(...e.todo.map(x => KIND_ORDER.indexOf(x.kind))) : 99);
-    return list.sort((a, b) =>
-      GROUPS.findIndex(g => g.key === a.g) - GROUPS.findIndex(g => g.key === b.g)
-      || rank(a.e) - rank(b.e)
-      || (a.g === "collect" ? b.e.owes - a.e.owes : 0)
-      || (b.e.cad.day || 0) - (a.e.cad.day || 0)
-      || a.e.c.name.localeCompare(b.e.c.name));
-  }, [entries, t]);
+  const textOf = useCallback((templateId: string) => overrides[templateId] ?? TEMPLATES[templateId]?.text ?? "", [overrides]);
 
-  const counts = useMemo(() => {
-    const m: Record<string, number> = { all: rows.length };
-    rows.forEach(r => { m[r.g] = (m[r.g] || 0) + 1; });
-    return m;
-  }, [rows]);
-  const shown = rows.filter(r => filter === "all" || r.g === filter);
-  const totalOwed = (entries || []).reduce((s, e) => s + (e.owes > 0.5 ? e.owes : 0), 0);
+  const rows: Row[] = useMemo(() => {
+    const byClient = new Map<string, PlayRow[]>();
+    plays.forEach(p => { const a = byClient.get(p.client_id) || []; a.push(p); byClient.set(p.client_id, a); });
+    const sumBy = new Map(sums.map(s => [s.client_id, s]));
+    const floor = addDays(t, -WAIT_DAYS);
+    const out = clients.map(c => {
+      const s = clientState(byClient.get(c.id) || [], t);
+      const sm = sumBy.get(c.id);
+      const owes = num(sm?.loan_outstanding) + num(sm?.your_share) - num(sm?.received);
+      const steps: StepView[] = s.steps.map(st => {
+        const kind = kindOf(st.id);
+        const mine = marks.filter(m => m.client_id === c.id && m.kind === kind && (st.on ? m.due_on === st.on : m.due_on >= floor));
+        const texted = mine.length ? mine[mine.length - 1] : null;
+        const phase: Phase = !st.templateId ? "todo" : texted ? "waiting" : st.upcoming ? "later" : "due";
+        return { ...st, phase, texted };
+      });
+      return { c, s, owes, steps };
+    });
+    // Oldest client first, the way the morning list is written out.
+    out.sort((a, b) => (a.s.start || "9999").localeCompare(b.s.start || "9999") || a.c.name.localeCompare(b.c.name));
+    return out;
+  }, [clients, plays, sums, marks, t]);
 
-  // Texting checks the items off (same as Today): they come back if nothing is logged.
-  const markTexted = async (e: OpsEntry, kinds: { kind: string; dueOn: string }[]) => {
-    if (!kinds.length) return;
-    const at = new Date().toISOString();
-    setEntries(prev => prev && prev.map(x => x.c.id !== e.c.id ? x : { ...x, todo: x.todo.filter(tk => !kinds.some(k => k.kind === tk.kind && k.dueOn === tk.dueOn)) }));
+  const needsYou = (r: Row) => r.steps.some(s => s.phase === "due" || s.phase === "todo");
+  const need = rows.filter(needsYou);
+  const shown = show === "due" ? need : rows;
+
+  const groups = useMemo(() => GROUPS.map(g => {
+    const members = rows.filter(r => r.steps.some(s => s.id === g.id)).map(r => ({ r, st: r.steps.find(s => s.id === g.id)! }));
+    const order: Record<Phase, number> = { due: 0, later: 1, todo: 2, waiting: 3 };
+    members.sort((a, b) => order[a.st.phase] - order[b.st.phase]);
+    return { ...g, members, due: members.filter(m => m.st.phase === "due").length, later: members.filter(m => m.st.phase === "later").length, texted: members.filter(m => m.st.phase === "waiting").length };
+  }).filter(g => g.members.length).sort((a, b) => Number(b.due > 0) - Number(a.due > 0)), [rows]);
+
+  const mark = useCallback(async (clientId: string, st: Step) => {
+    const m: Mark = { client_id: clientId, kind: kindOf(st.id), due_on: st.on || t, status: "texted", created_at: new Date().toISOString() };
+    setMarks(prev => [...prev.filter(x => !(x.client_id === m.client_id && x.kind === m.kind && x.due_on === m.due_on)), m]);
     try {
       const db = await getDb();
-      const { error } = await db.from("task_marks").upsert(kinds.map(k => ({ client_id: e.c.id, kind: k.kind, due_on: k.dueOn, status: "texted", created_at: at })), { onConflict: "client_id,kind,due_on" });
-      if (error) throw error;
-      setNote(`Texted ${first(e.c.name)}. Marked on Today.`);
-    } catch (x: any) { setNote(`Couldn't save that ${first(e.c.name)} was texted: ${x?.message || "database error"}`); load(); }
-  };
+      const { error } = await db.from("task_marks").upsert(m, { onConflict: "client_id,kind,due_on" });
+      if (error) setErr(`Couldn't save that as texted: ${error.message}`);
+    } catch (e: any) { setErr(e?.message || String(e)); }
+  }, [t]);
 
-  const action = (e: OpsEntry) => {
-    const name = first(e.c.name);
-    const texts = e.todo.filter(x => x.send);
-    if (texts.length) {
-      const body = screenshotText(appsFor(texts.map(x => x.send as SendKind)), name);
-      return <a className="btn-primary ob-btn" href={smsHref(e.c.phone, body)} title={body}
-        onClick={() => { void markTexted(e, texts.map(x => ({ kind: x.kind, dueOn: x.dueOn }))); }}>Text {name}</a>;
-    }
-    if (e.todo.length) return <Link className="btn-primary ob-btn" href={findHref(e.c.id, taskBook(e.todo[0]))}>Find a game</Link>;
-    if (e.lead) return <Link className="btn-ghost ob-btn" href="/onboarding">Onboarding</Link>;
-    if (e.cad.lane === "quiet") return <a className="btn-ghost ob-btn" href={smsHref(e.c.phone, "")}>Text {name}</a>;
-    if (e.collect) return <Link className="btn-ghost ob-btn" href="/money">Collect</Link>;
-    return <Link className="btn-ghost ob-btn" href={findHref(e.c.id, "FanDuel")}>Find a game</Link>;
-  };
+  const unmark = useCallback(async (clientId: string, st: Step) => {
+    const kind = kindOf(st.id);
+    const floor = addDays(t, -WAIT_DAYS);
+    setMarks(prev => prev.filter(m => !(m.client_id === clientId && m.kind === kind && (st.on ? m.due_on === st.on : m.due_on >= floor))));
+    try {
+      const db = await getDb();
+      const q = db.from("task_marks").delete().eq("client_id", clientId).eq("kind", kind);
+      const { error } = await (st.on ? q.eq("due_on", st.on) : q.gte("due_on", floor));
+      if (error) setErr(`Couldn't undo that: ${error.message}`);
+    } catch (e: any) { setErr(e?.message || String(e)); }
+  }, [t]);
 
-  if (err) return <div className="card" style={{ color: "var(--neg)" }}>{err}</div>;
+  const saveText = useCallback(async (templateId: string, value: string | null) => {
+    setOverrides(prev => { const n = { ...prev }; if (value == null) delete n[templateId]; else n[templateId] = value; return n; });
+    try {
+      const db = await getDb();
+      const key = `hq_tpl_${templateId}`;
+      const { error } = value == null
+        ? await db.from("app_settings").delete().eq("key", key)
+        : await db.from("app_settings").upsert({ key, value }, { onConflict: "key" });
+      if (error) setErr(`Couldn't save the wording: ${error.message}`);
+    } catch (e: any) { setErr(e?.message || String(e)); }
+  }, []);
 
-  let lastGroup: Group | null = null;
+  // ── Numbers ──
+  const stats = useMemo(() => {
+    const settled = calc.filter(p => p.status === "settled");
+    const value = settled.reduce((s, p) => s + num(p.profit), 0);
+    const yours = settled.reduce((s, p) => s + num(p.profit) - num(p.client_share), 0);
+    const owing = rows.filter(r => r.owes > 0.5);
+    const days = Array.from({ length: 30 }, (_, i) => addDays(t, i - 29)).map(date => {
+      const ps = settled.filter(p => p.placed_on === date);
+      return { date, value: ps.reduce((s, p) => s + num(p.profit), 0), plays: ps.length };
+    });
+    const started = rows.filter(r => r.s.played.FanDuel && r.s.day != null);
+    const stages = [
+      { label: "No FanDuel bet yet", n: rows.length - started.length, color: "var(--muted)" },
+      { label: "Days 1 to 7", n: started.filter(r => r.s.day! <= 7).length, color: "var(--hq-lilac)" },
+      { label: "Days 8 to 30", n: started.filter(r => r.s.day! >= 8 && r.s.day! <= 30).length, color: "var(--accent)" },
+      { label: "Day 31 and up", n: started.filter(r => r.s.day! > 30).length, color: "var(--warn)" },
+    ];
+    const coverage = PLAYED_BOOKS.map(b => ({ book: b === "theScore Bet" ? "theScore" : b, n: rows.filter(r => r.s.played[b]).length }));
+    const lastPlay = calc.reduce<string | null>((m, p) => (p.placed_on && (!m || p.placed_on > m) ? p.placed_on : m), null);
+    return {
+      value, yours, playsN: settled.length, owed: owing.reduce((s, r) => s + r.owes, 0), owingN: owing.length,
+      days, max: Math.max(1, ...days.map(d => d.value)), stages, coverage, lastPlay,
+      inWindow: rows.filter(r => r.s.windowOn).length, closing: rows.filter(r => r.s.alerts.some(a => a.includes("closes"))).length,
+      latest: calc.slice(0, 8),
+    };
+  }, [calc, rows, t]);
+
+  const group = openGroup ? groups.find(g => g.id === openGroup) || null : null;
+  const libRow = openClient ? rows.find(r => r.c.id === openClient) || null : null;
+  const sel = selDay ? stats.days.find(d => d.date === selDay) || null : null;
+  const winWord = win === t ? "today" : win === addDays(t, 1) ? "tomorrow" : weekdayName(win);
+
+  if (!ready) return <div className="hq"><p className="hq-sub">Loading…</p></div>;
+
   return (
-    <div className="ob">
-      <div className="ob-head">
-        <div>
-          <h1 className="page-title">Board</h1>
-          <p className="page-sub">
-            {entries ? `${rows.length} clients · ${counts.due || 0} due now · ${money0(totalOwed)} owed to you` : "Loading…"}
-          </p>
-        </div>
-        <div className="ob-filters" role="tablist" aria-label="Show">
-          {FILTERS.map(f => (
-            <button key={f.key} role="tab" aria-selected={filter === f.key} className={`ob-chip${filter === f.key ? " on" : ""}`} onClick={() => setFilter(f.key)}>
-              {f.label}{counts[f.key] ? <span className="ob-chip-n">{counts[f.key]}</span> : null}
-            </button>
-          ))}
-        </div>
-      </div>
-      {note && <div className="hint" style={{ margin: "0 0 10px" }}>{note}</div>}
+    <div className="hq">
+      <header>
+        <div className="hq-eyebrow">{longDate(t)}</div>
+        <h1 className="hq-title">{need.length ? `${plural(need.length, "client")} need${need.length === 1 ? "s" : ""} you` : "You're caught up"}</h1>
+        <p className="hq-sub">
+          {rows.length} active{stats.lastPlay ? ` · bets logged through ${shortDay(stats.lastPlay)}` : ""}
+          {stats.closing ? <span className="hq-alert"> · {stats.closing} FanDuel {stats.closing === 1 ? "window closes" : "windows close"} within 24h</span> : null}
+        </p>
+      </header>
 
-      <div className="ob-scroll">
-        <div className="ob-grid" role="table" aria-label="Clients by book">
-          <div className="ob-row ob-th" role="row">
-            <div className="ob-name" role="columnheader">Client</div>
-            {BOARD_BOOKS.map(b => <div key={b} className="ob-c" role="columnheader" title={b}>{bookShort(b)}</div>)}
-            <div className="ob-owes" role="columnheader">Owes</div>
-            <div className="ob-next" role="columnheader">Next</div>
-            <div className="ob-act" role="columnheader"><span className="sr-only">Action</span></div>
+      {err && <div className="banner" style={{ color: "var(--neg)" }}>{err}</div>}
+
+      <section className="hq-tiles" aria-label="Today at a glance">
+        <div className="hq-tile">
+          <div className="hq-tile-label">Texts to send</div>
+          <div className="hq-tile-value">{rows.reduce((s, r) => s + r.steps.filter(x => x.phase === "due").length, 0)}</div>
+          <div className="hq-tile-sub">{plural(rows.reduce((s, r) => s + r.steps.filter(x => x.phase === "waiting").length, 0), "text")} out, waiting</div>
+        </div>
+        <div className="hq-tile">
+          <div className="hq-tile-label">FanDuel deposit match</div>
+          <div className="hq-tile-value">{stats.inWindow}</div>
+          <div className="hq-tile-sub">{stats.inWindow === 1 ? "client" : "clients"} in the window {winWord === "today" || winWord === "tomorrow" ? winWord : `on ${winWord}`}</div>
+        </div>
+        <div className="hq-tile">
+          <div className="hq-tile-label">Value created · 30 days</div>
+          <div className="hq-tile-value">{money0(stats.value)}</div>
+          <div className="hq-tile-sub">Your share {money0(stats.yours)} · {plural(stats.playsN, "play")}</div>
+        </div>
+        <div className="hq-tile">
+          <div className="hq-tile-label">Owed to you</div>
+          <div className="hq-tile-value">{money0(stats.owed)}</div>
+          <div className="hq-tile-sub">Across {plural(stats.owingN, "active client")}</div>
+        </div>
+      </section>
+
+      <section>
+        <div className="hq-h"><h2>Text a group</h2><span className="hq-h-note">Opens Messages with the text filled in</span></div>
+        {groups.length ? (
+          <div className="hq-groups">
+            {groups.map(g => (
+              <button key={g.id} type="button" className={`hq-group${g.due ? " due" : ""}`} onClick={() => setOpenGroup(g.id)}>
+                <span className="hq-group-n">{g.due || g.members.length}</span>
+                <span className="hq-group-t">{g.title}</span>
+                <span className="hq-group-s">
+                  {g.due ? `${g.due} to text` : g.later ? `Goes out ${(g.id === "fd_zero" ? weekdayName(addDays(win, -1)) : weekdayName(win))}` : "All texted"}
+                  {g.texted && (g.due || g.later) ? ` · ${g.texted} texted` : ""}
+                </span>
+              </button>
+            ))}
           </div>
+        ) : <p className="hq-sub">No group texts are due right now.</p>}
+      </section>
 
-          {!entries && <div className="ob-empty">Loading clients…</div>}
-          {entries && shown.length === 0 && <div className="ob-empty">No one here right now.</div>}
-
-          {shown.map(({ e, g, cells, next }) => {
-            const header = filter === "all" && g !== lastGroup ? GROUPS.find(x => x.key === g)!.title : null;
-            lastGroup = g;
-            const sel = openCell?.id === e.c.id ? cells.find(c => c.book === openCell.book) : undefined;
-            return (
-              <Fragment key={e.c.id}>
-                {header && <div className="ob-group" role="row"><span>{header}</span><span className="task-sub">{counts[g]}</span></div>}
-                <div className={`ob-row${sel ? " sel" : ""}`} role="row">
-                  <div className="ob-name" role="cell">
-                    <Link href={`/clients/${e.c.id}`}>{e.c.name}</Link>
-                    <span className="task-sub">{[e.c.state, e.cad.day != null ? (e.cad.day < 1 ? "starts soon" : `day ${e.cad.day}`) : "not started"].filter(Boolean).join(" · ")}</span>
-                  </div>
-                  {cells.map(c => (
-                    <div key={c.book} className="ob-c" role="cell">
-                      <button className={`ob-cell ${c.state}${sel?.book === c.book ? " picked" : ""}`}
-                        aria-label={`${e.c.name}, ${c.book}: ${c.state === "none" ? "nothing yet" : c.state}`}
-                        aria-expanded={sel?.book === c.book}
-                        onClick={() => setOpenCell(sel?.book === c.book ? null : { id: e.c.id, book: c.book })}>
-                        {CELL_LABEL[c.state](c)}
-                      </button>
-                    </div>
-                  ))}
-                  <div className="ob-owes num" role="cell">{e.owes > 0.5 ? money0(e.owes) : "—"}</div>
-                  <div className={`ob-next${next.tone ? ` ${next.tone}` : ""}`} role="cell">
-                    <b>{next.title}</b>
-                    {next.sub && <span className="task-sub">{next.sub}</span>}
-                  </div>
-                  <div className="ob-act" role="cell">{action(e)}</div>
-                </div>
-                {sel && <CellPanel e={e} cell={sel} onClose={() => setOpenCell(null)} />}
-              </Fragment>
-            );
-          })}
+      <section>
+        <div className="hq-h">
+          <h2>Next up · oldest client first</h2>
+          <div className="hq-seg" role="group" aria-label="Which clients to show">
+            <button type="button" className={show === "due" ? "on" : ""} aria-pressed={show === "due"} onClick={() => setShow("due")}>Needs you · {need.length}</button>
+            <button type="button" className={show === "all" ? "on" : ""} aria-pressed={show === "all"} onClick={() => setShow("all")}>All · {rows.length}</button>
+          </div>
         </div>
-      </div>
+        {shown.length ? (
+          <ul className="hq-list">
+            {shown.map(r => {
+              const lead = r.steps.find(s => s.phase === "due" || s.phase === "todo") || r.steps[0] || null;
+              return (
+                <li key={r.c.id} className="hq-row">
+                  <div className="hq-row-main">
+                    <Link href={`/clients/${r.c.id}`} className="hq-name">{r.c.name}</Link>
+                    <div className="hq-meta">
+                      {r.s.played.FanDuel && r.s.day != null ? `Day ${r.s.day}` : "No FanDuel bet yet"}
+                      {r.c.state ? ` · ${r.c.state}` : ""}
+                      {r.owes > 0.5 ? ` · owes ${money0(r.owes)}` : ""}
+                      {r.s.alerts.map(a => <span key={a} className="hq-alert"> · {a}</span>)}
+                    </div>
+                    {lead && <div className="hq-next">{lead.label}: {lead.why}</div>}
+                  </div>
+                  <div className="hq-chips">
+                    {r.steps.map(st => <StepChip key={st.id} r={r} st={st} t={t} win={win} text={st.templateId ? textOf(st.templateId) : ""} onMark={mark} onFix={() => setOpenGroup(st.id)} />)}
+                    {!r.steps.length && <span className="hq-quiet">Nothing due</span>}
+                    <button type="button" className="hq-more" aria-label={`All texts for ${r.c.name}`} onClick={() => setOpenClient(r.c.id)}><Dots /></button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : <p className="hq-sub">Nobody needs a text or a bet right now.</p>}
+      </section>
 
-      <div className="ob-legend">
-        <span><i className="ob-key next" />Next up</span>
-        <span><i className="ob-key open" />Bet open</span>
-        <span><i className="ob-key sent" />Logged, needs confirm</span>
-        <span><i className="ob-key done" />Offers played</span>
-        <span><i className="ob-key used" />Used for hedges only</span>
-        <span>Tap any cell to act on that book</span>
+      <section>
+        <div className="hq-h"><h2>Progress</h2></div>
+        <div className="hq-grid">
+          <div className="hq-card">
+            <h3>Value created by day</h3>
+            <div className="hq-readout">
+              {sel ? `${shortDay(sel.date)} · ${money0(sel.value)} · ${plural(sel.plays, "play")}` : `Last 30 days · ${money0(stats.value)} · ${plural(stats.playsN, "play")} · tap a bar`}
+            </div>
+            <div className="hq-bars">
+              {stats.days.map(d => (
+                <button key={d.date} type="button" className={`hq-bar${d.value <= 0 ? " zero" : ""}${selDay === d.date ? " on" : ""}`}
+                  style={{ height: `${d.value > 0 ? Math.max(4, Math.round((d.value / stats.max) * 100)) : 2}%` }}
+                  aria-label={`${shortDay(d.date)}: ${money0(d.value)}, ${plural(d.plays, "play")}`}
+                  onMouseEnter={() => setSelDay(d.date)} onFocus={() => setSelDay(d.date)} onClick={() => setSelDay(d.date)} />
+              ))}
+            </div>
+            <div className="hq-axis"><span>{shortDay(stats.days[0].date)}</span><span>{shortDay(stats.days[14].date)}</span><span>Today</span></div>
+          </div>
+          <div className="hq-card">
+            <h3>Where clients are</h3>
+            <div className="hq-stage" aria-hidden="true">
+              {stats.stages.filter(s => s.n).map(s => <span key={s.label} style={{ flex: `${s.n} 1 0`, background: s.color }} />)}
+            </div>
+            <div className="hq-legend">
+              {stats.stages.map(s => (
+                <div key={s.label} className="hq-legend-row"><span><span className="hq-dot" style={{ background: s.color }} />{s.label}</span><b>{s.n}</b></div>
+              ))}
+            </div>
+          </div>
+          <div className="hq-card">
+            <h3>Latest bets logged</h3>
+            {stats.latest.length ? (
+              <ul className="hq-latest">
+                {stats.latest.map(p => (
+                  <li key={p.id}>
+                    <span className="hq-latest-main"><Link href={`/clients/${p.client_id}`} className="hq-name">{names.get(p.client_id) || "Client"}</Link><span className="hq-meta"> · {p.promo || "play"}</span></span>
+                    <span className="hq-meta">{p.placed_on ? shortDay(p.placed_on) : ""}{p.status === "settled" ? ` · ${money0(num(p.profit))}` : " · open"}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="hq-sub">No bets logged in the last 30 days.</p>}
+          </div>
+          <div className="hq-card">
+            <h3>Books played</h3>
+            <div className="hq-readout">Active clients who have played each book</div>
+            {stats.coverage.map(c => (
+              <div key={c.book} className="hq-cov">
+                <span>{c.book}</span>
+                <span className="hq-cov-track"><span className="hq-cov-fill" style={{ width: `${rows.length ? Math.round((c.n / rows.length) * 100) : 0}%` }} /></span>
+                <b>{c.n}/{rows.length}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {group && (
+        <GroupSheet
+          key={group.id} title={group.title} purpose={group.purpose} templateId={group.templateId}
+          members={group.members} t={t} win={win} raw={textOf(group.templateId)} edited={overrides[group.templateId] != null}
+          onMark={mark} onUndo={unmark} onSave={saveText} onClose={() => setOpenGroup(null)}
+        />
+      )}
+      {libRow && <ClientSheet r={libRow} win={win} textOf={textOf} onClose={() => setOpenClient(null)} />}
+    </div>
+  );
+}
+
+// ── One step on a client row: tap it and Messages opens with the text ──
+function StepChip({ r, st, t, win, text, onMark, onFix }: {
+  r: Row; st: StepView; t: string; win: string; text: string; onMark: (clientId: string, st: Step) => void; onFix: () => void;
+}) {
+  if (st.phase === "todo") return <Link href={`/clients/${r.c.id}`} className="hq-chip todo" title={st.why}>{st.label}</Link>;
+  if (!r.c.phone) return <Link href={`/clients/${r.c.id}`} className="hq-chip todo" title="No phone number saved for this client">{st.label} · add number</Link>;
+  const body = fillText(text, st.on || win);
+  if (blanksIn(body).length) return <button type="button" className={`hq-chip ${st.phase}`} title="This text has blanks to fill in first" onClick={onFix}>{st.label} · finish text</button>;
+  const tail = st.phase === "waiting" && st.texted ? ` · ${textedLabel(st.texted, t).replace(/^Texted /, "")}` : st.phase === "later" && st.on ? ` · ${shortDay(st.id === "fd_zero" ? addDays(st.on, -1) : st.on).slice(0, 3)}` : "";
+  return (
+    <a href={smsHref(r.c.phone, body)} className={`hq-chip ${st.phase}`} title={st.why} onClick={() => onMark(r.c.id, st)}>
+      {st.phase === "waiting" && <Check />}{st.label}{tail}
+    </a>
+  );
+}
+
+function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+  }, [onClose]);
+  return (
+    <div className="hq-scrim" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="hq-sheet" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="hq-sheet-head">
+          <h2 className="hq-sheet-title">{title}</h2>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Close /></button>
+        </div>
+        {children}
       </div>
     </div>
   );
 }
 
-function CellPanel({ e, cell, onClose }: { e: OpsEntry; cell: BookCell; onClose: () => void }) {
-  const name = first(e.c.name);
-  const app = cell.book === "theScore Bet" ? "theScore" : cell.book;
-  const recent = [...cell.plays].sort((a, b) => (b.placed_on || "").localeCompare(a.placed_on || "")).slice(0, 5);
-  const due = e.todo.filter(x => taskBook(x) === cell.book);
+// ── A group: the reason, the text, and everyone in it ──
+function GroupSheet({ title, purpose, templateId, members, t, win, raw, edited, onMark, onUndo, onSave, onClose }: {
+  title: string; purpose: string; templateId: string; members: { r: Row; st: StepView }[]; t: string; win: string; raw: string; edited: boolean;
+  onMark: (clientId: string, st: Step) => void; onUndo: (clientId: string, st: Step) => void;
+  onSave: (templateId: string, value: string | null) => void; onClose: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(raw);
+  const [copied, setCopied] = useState(false);
+  const tpl = TEMPLATES[templateId];
+  const body = fillText(raw, members[0]?.st.on || win);
+  const blanks = blanksIn(body);
+  const sendable = members.filter(m => m.r.c.phone);
+  const done = sendable.filter(m => m.st.phase === "waiting").length;
+  const next = blanks.length ? null : sendable.find(m => m.st.phase !== "waiting") || null;
+  const later = members.length > 0 && members.every(m => m.st.phase === "later" || m.st.phase === "waiting") && members.some(m => m.st.phase === "later");
+  const status = edited ? "Edited by you" : tpl?.status === "draft" ? "Draft wording" : "Your wording";
+
+  const copy = async () => { try { await navigator.clipboard.writeText(body); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch {} };
+
   return (
-    <div className="ob-panel" role="row">
-      <div className="ob-panel-in" role="cell">
-        <div className="ob-panel-head">
-          <div>
-            <div style={{ fontWeight: 650 }}>{e.c.name} · {cell.book}</div>
-            <div className="task-sub">
-              {due.length ? `Due: ${due.map(x => x.title).join(", ")}` : cell.offers ? `${cell.offers} offer${cell.offers === 1 ? "" : "s"} played` : "No offers played here yet"}
-              {cell.open ? ` · ${cell.open} open` : ""}{cell.sent ? ` · ${cell.sent} to confirm` : ""}
-            </div>
+    <Sheet title={`${title} · ${members.length}`} onClose={onClose}>
+      <p className="hq-why">{purpose}</p>
+      {later && <p className="hq-why">These aren't due yet. You can still send them early.</p>}
+
+      {editing ? (
+        <div>
+          <label className="hq-tile-label" htmlFor="hq-edit">Wording for this text{raw.includes("{DAY}") ? " · {DAY} fills in the weekday" : ""}</label>
+          <textarea id="hq-edit" className="hq-textarea" value={draft} onChange={e => setDraft(e.target.value)} />
+          <div className="hq-actions">
+            <button type="button" className="btn-ghost" onClick={() => { onSave(templateId, draft.trim() ? draft : null); setEditing(false); }}>Save wording</button>
+            <button type="button" className="btn-ghost" onClick={() => { setDraft(raw); setEditing(false); }}>Cancel</button>
+            {edited && <button type="button" className="hq-linkbtn" onClick={() => { onSave(templateId, null); setDraft(tpl?.text || ""); setEditing(false); }}>Use the original</button>}
           </div>
-          <button className="btn-ghost" onClick={onClose} aria-label="Close">Close</button>
         </div>
-        <div className="ob-panel-acts">
-          <Link className="btn-primary ob-btn" href={findHref(e.c.id, cell.book)}>Find a game on {bookShort(cell.book)}</Link>
-          <a className="btn-ghost ob-btn" href={smsHref(e.c.phone, screenshotText([app], name))}>Ask for {app} screenshot</a>
-          <Link className="btn-ghost ob-btn" href={`/clients/${e.c.id}`}>Client page</Link>
-        </div>
-        {recent.length > 0 && (
-          <div className="ob-panel-list">
-            {recent.map(p => (
-              <div key={p.id} className="ob-panel-play">
-                <span>{p.promo || "play"}</span>
-                <span className="task-sub">{p.placed_on ? dayLabel(p.placed_on) : "no date"} · {p.status === "sent" ? "needs confirm" : p.status}</span>
-              </div>
-            ))}
+      ) : (
+        <div>
+          <div className="hq-bubble">{body}</div>
+          <div className="hq-actions">
+            <span className="hq-tag">{status}</span>
+            <button type="button" className="hq-linkbtn" onClick={() => { setDraft(raw); setEditing(true); }}>Edit wording</button>
+            <button type="button" className="hq-linkbtn" onClick={copy}>{copied ? "Copied" : "Copy text"}</button>
           </div>
-        )}
-        {!e.c.phone && <div className="task-sub">No phone number saved for {name}, so texts open without a recipient.</div>}
-      </div>
-    </div>
+        </div>
+      )}
+
+      {blanks.length > 0 && <p className="hq-warn">This text still has {blanks.join(" and ")} in it. Edit the wording to fill that in, then it can be sent.</p>}
+
+      {next ? (
+        <a className="hq-cta" href={smsHref(next.r.c.phone, body)} onClick={() => onMark(next.r.c.id, next.st)}>
+          Text {firstName(next.r.c.name)} · {done + 1} of {sendable.length}
+        </a>
+      ) : !blanks.length ? (
+        <div className="hq-cta done">{sendable.length ? `All ${sendable.length} texted` : "No phone numbers saved"}</div>
+      ) : null}
+
+      <ul className="hq-members">
+        {members.map(({ r, st }) => (
+          <li key={r.c.id}>
+            <span>
+              <Link href={`/clients/${r.c.id}`} className="hq-name">{r.c.name}</Link>
+              <span className="hq-meta"> · {r.s.day != null ? `day ${r.s.day}` : "no start date"}</span>
+            </span>
+            {!r.c.phone ? <Link href={`/clients/${r.c.id}`} className="hq-linkbtn">Add number</Link>
+              : st.phase === "waiting" && st.texted ? (
+                <span className="hq-meta"><Check /> {textedLabel(st.texted, t)} · <button type="button" className="hq-linkbtn" onClick={() => onUndo(r.c.id, st)}>Undo</button></span>
+              ) : blanks.length ? <span className="hq-meta">Waiting on wording</span>
+                : <a className="btn-ghost hq-textbtn" href={smsHref(r.c.phone, body)} onClick={() => onMark(r.c.id, st)}>Text</a>}
+          </li>
+        ))}
+      </ul>
+    </Sheet>
+  );
+}
+
+// ── Every saved text, for one client ──
+function ClientSheet({ r, win, textOf, onClose }: { r: Row; win: string; textOf: (templateId: string) => string; onClose: () => void }) {
+  const ids = libraryFor(r.s.books).filter(id => TEMPLATES[id]);
+  return (
+    <Sheet title={`Text ${firstName(r.c.name)}`} onClose={onClose}>
+      {!r.c.phone && <p className="hq-warn">No phone number saved. <Link href={`/clients/${r.c.id}`} className="hq-linkbtn">Add it on the client page</Link></p>}
+      <ul className="hq-members">
+        {ids.map(id => {
+          const body = fillText(textOf(id), win);
+          const blanks = blanksIn(body);
+          return (
+            <li key={id}>
+              <span className="hq-lib">
+                <span className="hq-name">{TEMPLATES[id].title}</span>
+                <span className="hq-meta hq-clip">{body.split("\n")[0]}</span>
+              </span>
+              {blanks.length ? <span className="hq-meta">Needs wording</span>
+                : r.c.phone ? <a className="btn-ghost hq-textbtn" href={smsHref(r.c.phone, body)}>Text</a>
+                  : null}
+            </li>
+          );
+        })}
+      </ul>
+      <Link href={`/clients/${r.c.id}`} className="hq-linkbtn">Open {firstName(r.c.name)}'s page</Link>
+    </Sheet>
   );
 }
