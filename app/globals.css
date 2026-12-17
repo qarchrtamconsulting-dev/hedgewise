@@ -1299,3 +1299,13 @@ body { padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px)); }
   .ob2-empty .ob2-seg-label { display: block; }
   .ob2-empty .ob2-cap { display: none; }
 }
+
+/* Home hero on a phone: the ring sits top right, the Start button runs the full width on one line. */
+@media (max-width: 720px) {
+  .hq-hero { display: block; }
+  .hq-hero .hq-eyebrow, .hq-hero .hq-title { padding-right: 96px; }
+  .hq-ring { position: absolute; top: 18px; right: 18px; width: 84px; height: 84px; }
+  .hq-ring svg { width: 84px; height: 84px; }
+  .hq-ring-in b { font-size: 22px; }
+  .hq-start { font-size: 14.5px; white-space: nowrap; }
+}
