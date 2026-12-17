@@ -29,7 +29,8 @@ export default function MorningList() {
   useEffect(() => { try { const v = sessionStorage.getItem("hw-morning-view"); if (v) setView(v as View); } catch {} }, []);
   const pick = (v: View) => { setView(v); try { sessionStorage.setItem("hw-morning-view", v); } catch {} };
 
-  const rows = useMemo(() => (entries ? morningRows(entries, marks, t) : []), [entries, marks, t]);
+  // Active clients only: a closed client is in the Archive, not here.
+  const rows = useMemo(() => (entries ? morningRows(entries.filter(e => e.c.status === "active"), marks, t) : []), [entries, marks, t]);
   const counts = useMemo(() => {
     const c = new Map<LabelKey, number>();
     rows.forEach(r => r.labels.forEach(l => c.set(l, (c.get(l) || 0) + 1)));
@@ -81,7 +82,7 @@ export default function MorningList() {
           <Link className="btn-primary" style={{ width: "auto", padding: "9px 16px" }} href="/clients/run">Start morning run ›</Link>
         </div>
         <div className="ml-tabs" role="tablist">
-          <button className={`ml-tab${view === "all" ? " active" : ""}`} onClick={() => pick("all")}>Everyone <b>{rows.length}</b></button>
+          <button className={`ml-tab${view === "all" ? " active" : ""}`} onClick={() => pick("all")}>All active <b>{rows.length}</b></button>
           {LABEL_ORDER.filter(k => counts.get(k)).map(k => (
             <button key={k} className={`ml-tab lb-${k}${view === k ? " active" : ""}`} onClick={() => pick(k)}>{labelName(k, t)} <b>{counts.get(k)}</b></button>
           ))}

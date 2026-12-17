@@ -68,7 +68,7 @@ export default function CommandBar() {
     const cs = (clients || []).filter(c => c.status !== "inactive" || text.length >= 2);
     if (text) {
       cs.filter(c => matches(c.name, text)).slice(0, 6).forEach(c => {
-        out.push({ kind: "Client", label: c.name, sub: c.status === "inactive" ? "inactive" : undefined, go: () => `/clients/${c.id}` });
+        out.push({ kind: "Client", label: c.name, sub: c.status === "inactive" ? "archived" : undefined, go: () => `/clients/${c.id}` });
       });
       // "dylan find" or a single client match also offers Find a game for them.
       const one = cs.filter(c => matches(c.name, text.split(" ")[0] || ""));

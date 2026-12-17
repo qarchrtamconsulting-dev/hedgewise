@@ -67,10 +67,11 @@ export default function MoneyPage() {
   // Open plays whose game is over: they need a result before anything can be collected (same rule as Today).
   const needsResult = useMemo(() => needingResult(openRows, lastGames()?.status, s => new Date(s).getTime()).length, [openRows]);
 
-  const owing = rows.filter(r => r.owes > 0.5);
+  // Money counts active clients; a closed client with a balance shows at the top of Clients → Archive.
+  const owing = rows.filter(r => r.owes > 0.5 && r.c.status === "active");
   const collect = rows.filter(r => r.owes > 0.5 && r.c.status === "active" && (r.cad.lane === "wrap" || r.cad.lane === "quiet" || (r.cad.day != null && r.cad.day >= PROMO_LAST_DAY)))
     .sort((a, b) => b.owes - a.owes);
-  const quiet = rows.filter(r => r.owes > 0.5 && r.cad.lane === "quiet");
+  const quiet = rows.filter(r => r.owes > 0.5 && r.c.status === "active" && r.cad.lane === "quiet");
   const openPlays = plays.filter(p => p.status === "open").length;
 
   // Referrals, grouped by how "referred by" is written.

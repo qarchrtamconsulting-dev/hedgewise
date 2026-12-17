@@ -7,7 +7,7 @@ import MorningList from "@/components/MorningList";
 
 type Row = Client & ClientSummary & { balance: number; outstanding: number; next_app: string | null };
 type SortKey = "next_app" | "status" | "outstanding" | "name" | "state" | "split" | "open_plays" | "settled_plays" | "profit" | "your_share" | "received" | "balance" | "loan_outstanding" | "last_play" | "started_on";
-type Filter = "active" | "onboarding" | "open" | "loan" | "all";
+type Filter = "active" | "open" | "loan";
 
 const COLS: { key: SortKey; label: string; right?: boolean }[] = [
   { key: "status", label: "Active" },
@@ -27,13 +27,15 @@ const COLS: { key: SortKey; label: string; right?: boolean }[] = [
 ];
 
 export default function ClientsPage() {
-  const [mode, setMode] = useState<"list" | "table">("list");
+  // Clients = active clients (money working). Closed clients live in the Archive.
+  const [mode, setMode] = useState<"list" | "table" | "archive">("list");
   useEffect(() => { try { const v = localStorage.getItem("hw-clients-mode"); if (v === "list" || v === "table") setMode(v); } catch {} }, []);
-  const pickMode = (m: "list" | "table") => { setMode(m); try { localStorage.setItem("hw-clients-mode", m); } catch {} };
+  const pickMode = (m: "list" | "table" | "archive") => { setMode(m); if (m !== "archive") { try { localStorage.setItem("hw-clients-mode", m); } catch {} } };
   const toggle = (
     <div className="tab-bar">
       <button className={`tab${mode === "list" ? " active" : ""}`} onClick={() => pickMode("list")}>Morning list</button>
       <button className={`tab${mode === "table" ? " active" : ""}`} onClick={() => pickMode("table")}>Table</button>
+      <button className={`tab${mode === "archive" ? " active" : ""}`} onClick={() => pickMode("archive")}>Archive</button>
     </div>
   );
   if (mode === "list") {
@@ -42,7 +44,7 @@ export default function ClientsPage() {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
           <div>
             <h1 className="page-title">Clients</h1>
-            <p className="page-sub">Everyone live, oldest start first</p>
+            <p className="page-sub">Active clients, oldest start first</p>
           </div>
           {toggle}
         </div>
@@ -50,10 +52,10 @@ export default function ClientsPage() {
       </div>
     );
   }
-  return <ClientTable toggle={toggle} />;
+  return <ClientTable key={mode} toggle={toggle} archive={mode === "archive"} />;
 }
 
-function ClientTable({ toggle }: { toggle: React.ReactNode }) {
+function ClientTable({ toggle, archive }: { toggle: React.ReactNode; archive: boolean }) {
   const router = useRouter();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -97,9 +99,9 @@ function ClientTable({ toggle }: { toggle: React.ReactNode }) {
   const view = useMemo(() => {
     if (!rows) return [];
     const needle = q.trim().toLowerCase();
-    let r = rows.filter(c => !needle || c.name.toLowerCase().includes(needle) || (c.state || "").toLowerCase() === needle);
-    if (filter === "active") r = r.filter(c => c.status === "active");
-    if (filter === "onboarding") r = r.filter(c => c.status === "onboarding");
+    // Active clients only; the Archive shows the closed ones. (People still onboarding are on the Onboarding page.)
+    let r = rows.filter(c => (archive ? c.status !== "active" && c.status !== "onboarding" : c.status === "active"));
+    r = r.filter(c => !needle || c.name.toLowerCase().includes(needle) || (c.state || "").toLowerCase() === needle);
     if (filter === "open") r = r.filter(c => c.open_plays > 0);
     if (filter === "loan") r = r.filter(c => c.outstanding > 0.5);
     const { key, dir } = sort;
@@ -110,7 +112,7 @@ function ClientTable({ toggle }: { toggle: React.ReactNode }) {
       if (y == null) return -1;
       return (typeof x === "string" ? x.localeCompare(y) : x - y) * dir;
     });
-  }, [rows, q, filter, sort]);
+  }, [rows, q, filter, sort, archive]);
 
   const toggleActive = async (c: Row) => {
     const status = c.status === "active" ? "inactive" : "active";
@@ -140,18 +142,20 @@ function ClientTable({ toggle }: { toggle: React.ReactNode }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
         <div>
-          <h1 className="page-title">Clients</h1>
-          <p className="page-sub">{view.length} of {rows.length} clients</p>
+          <h1 className="page-title">{archive ? "Archive" : "Clients"}</h1>
+          <p className="page-sub">{archive ? `${view.length} closed ${view.length === 1 ? "client" : "clients"} · tick Active to bring one back` : `${view.length} active ${view.length === 1 ? "client" : "clients"}`}</p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           {toggle}
           <input className="input" placeholder="Search name or state" value={q} onChange={e => setQ(e.target.value)} style={{ width: 220 }} />
-          <div className="tab-bar">
-            {([["active", "Active"], ["onboarding", "Onboarding"], ["open", "Open plays"], ["loan", "Owes you"], ["all", "All"]] as const).map(([k, l]) => (
-              <button key={k} className={`tab${filter === k ? " active" : ""}`} onClick={() => setFilter(k)}>{l}</button>
-            ))}
-          </div>
-          <button className="btn-primary" style={{ width: "auto" }} onClick={() => setAdding(a => !a)}>Add client</button>
+          {!archive && (
+            <div className="tab-bar">
+              {([["active", "All active"], ["open", "Open plays"], ["loan", "Owes you"]] as const).map(([k, l]) => (
+                <button key={k} className={`tab${filter === k ? " active" : ""}`} onClick={() => setFilter(k)}>{l}</button>
+              ))}
+            </div>
+          )}
+          {!archive && <button className="btn-primary" style={{ width: "auto" }} onClick={() => setAdding(a => !a)}>Add client</button>}
         </div>
       </div>
 
