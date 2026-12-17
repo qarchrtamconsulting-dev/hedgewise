@@ -96,6 +96,8 @@ export interface Step {
   templateId: string | null;
   /** Changes today's or tomorrow's action. */
   urgent?: boolean;
+  /** Tied to today: it loses value if it waits (the window beats, the theScore match). The rest are open until done. */
+  timed?: boolean;
   /** Not due today yet: it belongs to a coming day (see `on`). */
   upcoming?: boolean;
   /** The day this step is for, when it is tied to one (the Tue/Thu/Sun window beats). */
@@ -174,16 +176,16 @@ export function clientState(raw: RawPlay[], today: string): ClientState {
   }
   if (played["theScore Bet"] && !matchDone && matchDue && matchDue <= today && daysBetween(matchDue, today) <= MATCH_GIVE_UP_DAYS) {
     const late = daysBetween(matchDue, today);
-    steps.push({ id: "tsb_match", label: "theScore $250 match", why: late === 0 ? "Due today · 3 days after the risk-free bet" : `Due ${shortDay(matchDue)} · not logged yet`, templateId: "dm_tsb", urgent: late <= 2 });
+    steps.push({ id: "tsb_match", label: "theScore $250 match", why: late === 0 ? "Due today · 3 days after the risk-free bet" : `Due ${shortDay(matchDue)} · not logged yet`, templateId: "dm_tsb", urgent: late <= 2, timed: true });
   }
   // The Tue/Thu/Sun window has two beats: withdraw to $0 the day before, then the promo check on the day.
   const untilWin = daysBetween(today, win);
   const zeroOn = addDays(win, -1);
   if (inWindow && !windowLogged && untilWin === 0) {
-    steps.push({ id: "fd_window", label: "FanDuel promo check", why: `Deposit match day · day ${winDay}`, templateId: "proof_tts", on: win });
+    steps.push({ id: "fd_window", label: "FanDuel promo check", why: `Deposit match day · day ${winDay}`, templateId: "proof_tts", on: win, timed: true });
   }
   if (inWindow && !windowLogged && untilWin === 1) {
-    steps.push({ id: "fd_zero", label: "FanDuel withdrawal", why: `To $0 before ${weekdayName(win)}'s deposit match`, templateId: "wd_fd_refund", on: win });
+    steps.push({ id: "fd_zero", label: "FanDuel withdrawal", why: `To $0 before ${weekdayName(win)}'s deposit match`, templateId: "wd_fd_refund", on: win, timed: true });
   }
   if (day != null && day >= HARD_ROCK_DAY && !played["Hard Rock"]) {
     steps.push({ id: "hard_rock", label: "Hard Rock signup", why: `$1,500 risk-free bet · day ${day}`, templateId: "pack_hr" });
@@ -258,14 +260,14 @@ export const fillText = (text: string, windowOn: string) =>
 export const blanksIn = (text: string) => Array.from(new Set(text.match(/\[[A-Z][A-Z ]+\]/g) || []));
 
 /** One-tap groups: every client who is at this step right now, with the reason the step exists. */
-export const GROUPS: { id: StepId; title: string; templateId: string; purpose: string }[] = [
-  { id: "fd_zero", title: "FanDuel withdrawal", templateId: "wd_fd_refund",
+export const GROUPS: { id: StepId; title: string; templateId: string; purpose: string; timed?: boolean }[] = [
+  { id: "fd_zero", timed: true, title: "FanDuel withdrawal", templateId: "wd_fd_refund",
     purpose: "FanDuel pays a deposit match on Tuesdays, Thursdays and Sundays during days 8 to 30. Withdrawing the day before gets the balance to $0, so the same money can go back in for the match." },
-  { id: "fd_window", title: "FanDuel promo check", templateId: "proof_tts",
+  { id: "fd_window", timed: true, title: "FanDuel promo check", templateId: "proof_tts",
     purpose: "Tuesday, Thursday and Sunday on days 8 to 30 are when FanDuel and DraftKings post promos. The screen recording shows which offers this client actually got." },
   { id: "tsb_rfb", title: "Ready for theScore", templateId: "pack_tsb",
     purpose: "theScore's $1K risk-free bet is the next offer after the Day 1 FanDuel bet." },
-  { id: "tsb_match", title: "theScore $250 match", templateId: "dm_tsb",
+  { id: "tsb_match", timed: true, title: "theScore $250 match", templateId: "dm_tsb",
     purpose: "theScore posts a $250 deposit match 3 days after the risk-free bet." },
   { id: "hard_rock", title: "Ready for Hard Rock", templateId: "pack_hr",
     purpose: "The softer books get layered in later. Hard Rock's $1,500 risk-free bet starts around day 16." },

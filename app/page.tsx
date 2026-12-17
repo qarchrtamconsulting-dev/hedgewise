@@ -60,7 +60,7 @@ export default function Home() {
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [ready, setReady] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [show, setShow] = useState<"due" | "all">("due");
+  const [show, setShow] = useState<"today" | "open" | "all" | null>(null);
   const [openGroup, setOpenGroup] = useState<StepId | null>(null);
   const [openClient, setOpenClient] = useState<string | null>(null);
   const [selDay, setSelDay] = useState<string | null>(null);
@@ -117,6 +117,9 @@ export default function Home() {
         const phase: Phase = !st.templateId ? "todo" : texted ? "waiting" : st.upcoming ? "later" : "due";
         return { ...st, phase, texted };
       });
+      // Today's time-sensitive steps lead, then what's open, then what's coming, then what's already out.
+      const rank = (x: StepView) => (x.phase === "due" ? (x.timed ? 0 : 1) : x.phase === "todo" ? 1 : x.phase === "later" ? 2 : 3);
+      steps.sort((a, b) => rank(a) - rank(b));
       return { c, s, owes, steps };
     });
     // Oldest client first, the way the morning list is written out.
@@ -124,16 +127,18 @@ export default function Home() {
     return out;
   }, [clients, plays, sums, marks, t]);
 
-  const needsYou = (r: Row) => r.steps.some(s => s.phase === "due" || s.phase === "todo");
-  const need = rows.filter(needsYou);
-  const shown = show === "due" ? need : rows;
+  // Today = something that loses value if it waits. Open = anything not done yet (signups, wrap-ups, Day 1 bets).
+  const dueToday = rows.filter(r => r.steps.some(s => s.timed && s.phase === "due"));
+  const open = rows.filter(r => r.steps.some(s => s.phase === "due" || s.phase === "todo"));
+  const view = show ?? (dueToday.length ? "today" : "open");
+  const shown = view === "today" ? dueToday : view === "open" ? open : rows;
 
   const groups = useMemo(() => GROUPS.map(g => {
     const members = rows.filter(r => r.steps.some(s => s.id === g.id)).map(r => ({ r, st: r.steps.find(s => s.id === g.id)! }));
     const order: Record<Phase, number> = { due: 0, later: 1, todo: 2, waiting: 3 };
     members.sort((a, b) => order[a.st.phase] - order[b.st.phase]);
     return { ...g, members, due: members.filter(m => m.st.phase === "due").length, later: members.filter(m => m.st.phase === "later").length, texted: members.filter(m => m.st.phase === "waiting").length };
-  }).filter(g => g.members.length).sort((a, b) => Number(b.due > 0) - Number(a.due > 0)), [rows]);
+  }).filter(g => g.members.length).sort((a, b) => Number(!!b.timed && b.due > 0) - Number(!!a.timed && a.due > 0) || Number(b.due > 0) - Number(a.due > 0)), [rows]);
 
   const mark = useCallback(async (clientId: string, st: Step) => {
     const m: Mark = { client_id: clientId, kind: kindOf(st.id), due_on: st.on || t, status: "texted", created_at: new Date().toISOString() };
@@ -207,9 +212,11 @@ export default function Home() {
     <div className="hq">
       <header>
         <div className="hq-eyebrow">{longDate(t)}</div>
-        <h1 className="hq-title">{need.length ? `${plural(need.length, "client")} need${need.length === 1 ? "s" : ""} you` : "You're caught up"}</h1>
+        <h1 className="hq-title">
+          {dueToday.length ? `${plural(dueToday.length, "client")} need${dueToday.length === 1 ? "s" : ""} you today` : open.length ? "Nothing urgent today" : "You're caught up"}
+        </h1>
         <p className="hq-sub">
-          {rows.length} active{stats.lastPlay ? ` · bets logged through ${shortDay(stats.lastPlay)}` : ""}
+          {rows.length} active{open.length - dueToday.length > 0 ? ` · ${open.length - dueToday.length} more with something open` : ""}{stats.lastPlay ? ` · bets logged through ${shortDay(stats.lastPlay)}` : ""}
           {stats.closing ? <span className="hq-alert"> · {stats.closing} FanDuel {stats.closing === 1 ? "window closes" : "windows close"} within 24h</span> : null}
         </p>
       </header>
@@ -218,9 +225,9 @@ export default function Home() {
 
       <section className="hq-tiles" aria-label="Today at a glance">
         <div className="hq-tile">
-          <div className="hq-tile-label">Texts to send</div>
-          <div className="hq-tile-value">{rows.reduce((s, r) => s + r.steps.filter(x => x.phase === "due").length, 0)}</div>
-          <div className="hq-tile-sub">{plural(rows.reduce((s, r) => s + r.steps.filter(x => x.phase === "waiting").length, 0), "text")} out, waiting</div>
+          <div className="hq-tile-label">Texts due today</div>
+          <div className="hq-tile-value">{rows.reduce((s, r) => s + r.steps.filter(x => x.timed && x.phase === "due").length, 0)}</div>
+          <div className="hq-tile-sub">{rows.reduce((s, r) => s + r.steps.filter(x => !x.timed && x.phase === "due").length, 0)} more open · {rows.reduce((s, r) => s + r.steps.filter(x => x.phase === "waiting").length, 0)} out, waiting</div>
         </div>
         <div className="hq-tile">
           <div className="hq-tile-label">FanDuel deposit match</div>
@@ -244,11 +251,11 @@ export default function Home() {
         {groups.length ? (
           <div className="hq-groups">
             {groups.map(g => (
-              <button key={g.id} type="button" className={`hq-group${g.due ? " due" : ""}`} onClick={() => setOpenGroup(g.id)}>
+              <button key={g.id} type="button" className={`hq-group${g.due && g.timed ? " due" : ""}`} onClick={() => setOpenGroup(g.id)}>
                 <span className="hq-group-n">{g.due || g.members.length}</span>
                 <span className="hq-group-t">{g.title}</span>
                 <span className="hq-group-s">
-                  {g.due ? `${g.due} to text` : g.later ? `Goes out ${(g.id === "fd_zero" ? weekdayName(addDays(win, -1)) : weekdayName(win))}` : "All texted"}
+                  {g.due ? (g.timed ? `${g.due} to text today` : `${g.due} open`) : g.later ? `Goes out ${(g.id === "fd_zero" ? weekdayName(addDays(win, -1)) : weekdayName(win))}` : "All texted"}
                   {g.texted && (g.due || g.later) ? ` · ${g.texted} texted` : ""}
                 </span>
               </button>
@@ -261,14 +268,15 @@ export default function Home() {
         <div className="hq-h">
           <h2>Next up · oldest client first</h2>
           <div className="hq-seg" role="group" aria-label="Which clients to show">
-            <button type="button" className={show === "due" ? "on" : ""} aria-pressed={show === "due"} onClick={() => setShow("due")}>Needs you · {need.length}</button>
-            <button type="button" className={show === "all" ? "on" : ""} aria-pressed={show === "all"} onClick={() => setShow("all")}>All · {rows.length}</button>
+            <button type="button" className={view === "today" ? "on" : ""} aria-pressed={view === "today"} onClick={() => setShow("today")}>Today · {dueToday.length}</button>
+            <button type="button" className={view === "open" ? "on" : ""} aria-pressed={view === "open"} onClick={() => setShow("open")}>Open · {open.length}</button>
+            <button type="button" className={view === "all" ? "on" : ""} aria-pressed={view === "all"} onClick={() => setShow("all")}>All · {rows.length}</button>
           </div>
         </div>
         {shown.length ? (
           <ul className="hq-list">
             {shown.map(r => {
-              const lead = r.steps.find(s => s.phase === "due" || s.phase === "todo") || r.steps[0] || null;
+              const lead = r.steps[0] || null;
               return (
                 <li key={r.c.id} className="hq-row">
                   <div className="hq-row-main">
@@ -290,7 +298,7 @@ export default function Home() {
               );
             })}
           </ul>
-        ) : <p className="hq-sub">Nobody needs a text or a bet right now.</p>}
+        ) : <p className="hq-sub">{view === "today" ? "Nothing is tied to today. Open has the signups and wrap-ups still to do." : "Nobody needs a text or a bet right now."}</p>}
       </section>
 
       <section>
@@ -368,10 +376,11 @@ function StepChip({ r, st, t, win, text, onMark, onFix }: {
   if (st.phase === "todo") return <Link href={`/clients/${r.c.id}`} className="hq-chip todo" title={st.why}>{st.label}</Link>;
   if (!r.c.phone) return <Link href={`/clients/${r.c.id}`} className="hq-chip todo" title="No phone number saved for this client">{st.label} · add number</Link>;
   const body = fillText(text, st.on || win);
-  if (blanksIn(body).length) return <button type="button" className={`hq-chip ${st.phase}`} title="This text has blanks to fill in first" onClick={onFix}>{st.label} · finish text</button>;
+  const cls = `hq-chip ${st.phase}${st.phase === "due" && st.timed ? " timed" : ""}`;
+  if (blanksIn(body).length) return <button type="button" className={cls} title="This text has blanks to fill in first" onClick={onFix}>{st.label} · finish text</button>;
   const tail = st.phase === "waiting" && st.texted ? ` · ${textedLabel(st.texted, t).replace(/^Texted /, "")}` : st.phase === "later" && st.on ? ` · ${shortDay(st.id === "fd_zero" ? addDays(st.on, -1) : st.on).slice(0, 3)}` : "";
   return (
-    <a href={smsHref(r.c.phone, body)} className={`hq-chip ${st.phase}`} title={st.why} onClick={() => onMark(r.c.id, st)}>
+    <a href={smsHref(r.c.phone, body)} className={cls} title={st.why} onClick={() => onMark(r.c.id, st)}>
       {st.phase === "waiting" && <Check />}{st.label}{tail}
     </a>
   );

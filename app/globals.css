@@ -799,7 +799,7 @@ button.nav-link { background: transparent; border: 0; cursor: pointer; font-fami
 }
 .hq-group:hover { border-color: var(--border-strong); }
 .hq-group:active { transform: scale(0.985); }
-.hq-group-n { font-size: 28px; font-weight: 650; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.hq-group-n { font-size: 28px; font-weight: 650; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; color: var(--text); }
 .hq-group.due { border-color: var(--accent); background: var(--accent-soft); }
 .hq-group.due .hq-group-n { color: var(--accent); }
 .hq-group-t { font-size: 14px; font-weight: 600; }
@@ -824,9 +824,10 @@ a.hq-name:hover { text-decoration: underline; }
   display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px; border-radius: 999px;
   font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; border: 1px solid transparent;
 }
-.hq-chip.due { background: var(--accent); color: var(--on-accent); }
-.hq-chip.due:hover { opacity: 0.92; }
-.hq-chip.later { background: var(--accent-soft); color: var(--accent); }
+.hq-chip.due { background: var(--accent-soft); color: var(--accent); }
+.hq-chip.due.timed { background: var(--accent); color: var(--on-accent); }
+.hq-chip.due:hover { opacity: 0.9; }
+.hq-chip.later { background: transparent; border-color: var(--border-strong); border-style: dashed; color: var(--text-2); font-weight: 500; }
 .hq-chip.waiting { background: transparent; border-color: var(--border); color: var(--text-2); font-weight: 500; }
 .hq-chip.todo { background: var(--surface-2); border-color: var(--border-strong); color: var(--text); }
 .hq-more { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 999px; cursor: pointer; background: transparent; border: 1px solid var(--border); color: var(--text-2); }
