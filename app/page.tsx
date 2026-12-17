@@ -397,7 +397,7 @@ function StepChip({ r, st, t, win, text, onMark, onFix }: {
 }) {
   if (st.phase === "todo") return <Link href={`/clients/${r.c.id}`} className="hq-chip todo" title={st.why}>{st.label}</Link>;
   if (!r.c.phone) return <Link href={`/clients/${r.c.id}`} className="hq-chip todo" title="No phone number saved for this client">{st.label} · add number</Link>;
-  const body = fillText(text, st.on || win);
+  const body = fillText(text, st.on || win, t);
   const cls = `hq-chip ${st.phase}${st.phase === "due" && st.timed ? " timed" : ""}`;
   if (blanksIn(body).length) return <button type="button" className={cls} title="This text has blanks to fill in first" onClick={onFix}>{st.label} · finish text</button>;
   const tail = st.phase === "waiting" && st.texted ? ` · ${textedLabel(st.texted, t).replace(/^Texted /, "")}` : st.phase === "later" && st.on ? ` · ${shortDay(st.id === "fd_zero" ? addDays(st.on, -1) : st.on).slice(0, 3)}` : "";
@@ -442,7 +442,7 @@ function GroupSheet({ title, purpose, templateId, pick, members, t, win, raw, ed
   const [draft, setDraft] = useState(raw);
   const [copied, setCopied] = useState(false);
   const tpl = TEMPLATES[templateId];
-  const body = fillText(raw, members[0]?.st.on || win);
+  const body = fillText(raw, members[0]?.st.on || win, today());
   const blanks = blanksIn(body);
   const sendable = members.filter(m => m.r.c.phone);
   const done = sendable.filter(m => m.st.phase === "waiting").length;
@@ -460,7 +460,7 @@ function GroupSheet({ title, purpose, templateId, pick, members, t, win, raw, ed
 
       {editing ? (
         <div>
-          <label className="hq-tile-label" htmlFor="hq-edit">Wording for this text{raw.includes("{DAY}") ? " · {DAY} fills in the weekday" : ""}</label>
+          <label className="hq-tile-label" htmlFor="hq-edit">Wording for this text{raw.includes("{DAY}") ? " · {DAY} fills in the day you send it" : ""}</label>
           <textarea id="hq-edit" className="hq-textarea" value={draft} onChange={e => setDraft(e.target.value)} />
           <div className="hq-actions">
             <button type="button" className="btn-ghost" onClick={() => { onSave(templateId, draft.trim() ? draft : null); setEditing(false); }}>Save wording</button>
@@ -542,7 +542,7 @@ function ClientSheet({ r, win, textOf, onClose }: { r: Row; win: string; textOf:
       {!r.c.phone && <p className="hq-warn">No phone number saved. <Link href={`/clients/${r.c.id}`} className="hq-linkbtn">Add it on the client page</Link></p>}
       <ul className="hq-members">
         {ids.map(id => {
-          const body = fillText(textOf(id), win);
+          const body = fillText(textOf(id), win, today());
           const blanks = blanksIn(body);
           return (
             <li key={id}>

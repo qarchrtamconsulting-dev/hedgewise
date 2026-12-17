@@ -228,8 +228,8 @@ export interface Template {
 const T = (id: string, title: string, status: Template["status"], text: string, image?: string): Template => ({ id, title, status, text, ...(image ? { image } : {}) });
 
 export const TEMPLATES: Record<string, Template> = Object.fromEntries([
-  T("proof_tts", "Tue/Thu/Sun promo check", "secondhand",
-    "Happy {DAY}! can you please login to fanduel, click rewards at the bottom, scroll down and screen record the promotions you see\n\nWe also want a screenshot of your draft kings homescreen please!"),
+  T("proof_tts", "Tue/Thu/Sun promo check", "verbatim",
+    "Happy {DAY}! When you have a moment please login to fanduel, click rewards at the bottom, scroll down and screen record the promotions you see\n\nWe also want a screenshot of your draft kings homescreen please!"),
   T("proof_ask", "Screenshot once it's in", "verbatim",
     "send me a screenshot once it's in."),
   T("heads_up", "Nothing today", "draft",
@@ -280,9 +280,9 @@ export const TEMPLATES: Record<string, Template> = Object.fromEntries([
     "Hi there! Can you please login to Hardrock and withdraw all money\n\n- Select the account icon in the bottom right\n- withdraw\n- type in full balance\n- withdraw all money"),
 ].map(t => [t.id, t]));
 
-/** Fills {DAY} with the window's weekday and {NEXT_DAY} with a short date. */
-export const fillText = (text: string, windowOn: string) =>
-  text.replace(/\{DAY\}/g, weekdayName(windowOn)).replace(/\{NEXT_DAY\}/g, shortDay(windowOn));
+/** Fills {DAY} with the weekday the text is sent (Quinn: "prompted with today's date") and {NEXT_DAY} with the window's short date. */
+export const fillText = (text: string, windowOn: string, sentOn: string = windowOn) =>
+  text.replace(/\{DAY\}/g, weekdayName(sentOn)).replace(/\{NEXT_DAY\}/g, shortDay(windowOn));
 /** Bracketed blanks like [AMOUNT] or [APP STORE LINK] that have to be filled before a text can go out. */
 export const blanksIn = (text: string) => Array.from(new Set(text.match(/\[[A-Z][A-Z ]+\]/g) || []));
 
