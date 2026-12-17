@@ -19,8 +19,7 @@ const smsHref = (phone: string | null | undefined, body: string) => {
 };
 const n = (x: any) => Number(x) || 0;
 const first = (name: string) => name.split(" ")[0];
-/** Referral fee rule (Quinn, Sept 26): $250 each, every 3rd from the same referrer is $500. */
-const referralFee = (count: number) => 250 * count + 250 * Math.floor(count / 3);
+const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? "" : "s"}`;
 
 export default function MoneyPage() {
   const [clients, setClients] = useState<Client[]>([]);
@@ -52,6 +51,12 @@ export default function MoneyPage() {
     } catch (e: any) { setErr(e?.message || String(e)); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  // No Refresh button: the page reloads itself whenever you come back to it (from Messages, another tab).
+  useEffect(() => {
+    const onShow = () => { if (document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, [load]);
 
   const rows = useMemo<Row[]>(() => {
     const sumBy = new Map(sums.map(s => [s.client_id, s]));
@@ -69,112 +74,75 @@ export default function MoneyPage() {
 
   // Money counts active clients; a closed client with a balance shows at the top of Clients → Archive.
   const owing = rows.filter(r => r.owes > 0.5 && r.c.status === "active");
-  const collect = rows.filter(r => r.owes > 0.5 && r.c.status === "active" && (r.cad.lane === "wrap" || r.cad.lane === "quiet" || (r.cad.day != null && r.cad.day >= PROMO_LAST_DAY)))
-    .sort((a, b) => b.owes - a.owes);
-  const quiet = rows.filter(r => r.owes > 0.5 && r.c.status === "active" && r.cad.lane === "quiet");
+  const isReady = (r: Row) => r.cad.lane === "wrap" || r.cad.lane === "quiet" || (r.cad.day != null && r.cad.day >= PROMO_LAST_DAY);
+  const collect = owing.filter(isReady).sort((a, b) => b.owes - a.owes);
+  // Still being worked: closest to day 30 first.
+  const working = owing.filter(r => !isReady(r)).sort((a, b) => (b.cad.day ?? -1) - (a.cad.day ?? -1));
   const openPlays = plays.filter(p => p.status === "open").length;
 
-  // Referrals, grouped by how "referred by" is written.
-  const referrals = useMemo(() => {
-    const by = new Map<string, { name: string; spellings: Map<string, number>; clients: Client[] }>();
-    clients.forEach(c => {
-      const raw = (c.referred_by || "").trim();
-      if (!raw) return;
-      const key = raw.toLowerCase().replace(/\s+/g, " ");
-      const g = by.get(key) || { name: raw, spellings: new Map(), clients: [] };
-      g.spellings.set(raw, (g.spellings.get(raw) || 0) + 1);
-      g.clients.push(c);
-      by.set(key, g);
-    });
-    return Array.from(by.values()).map(g => ({
-      name: Array.from(g.spellings.entries()).sort((a, b) => b[1] - a[1])[0][0],
-      clients: g.clients.sort((a, b) => a.name.localeCompare(b.name)),
-      fee: referralFee(g.clients.length),
-    })).sort((a, b) => b.fee - a.fee || a.name.localeCompare(b.name));
-  }, [clients]);
-
   if (err) return <div className="banner" style={{ color: "var(--neg)" }}>{err}</div>;
-  if (!loaded) return <div style={{ color: "var(--muted)", padding: 24 }}>Loading…</div>;
+  if (!loaded) return <div className="hq"><p className="hq-sub">Loading…</p></div>;
 
   const sum = (rs: Row[]) => rs.reduce((s, r) => s + r.owes, 0);
 
   return (
-    <div style={{ maxWidth: 1180, margin: "0 auto", display: "flex", flexDirection: "column", gap: 20 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
-        <div>
-          <h1 className="page-title">Money</h1>
-          <p className="page-sub">What's owed, who to collect from, and referral fees</p>
+    <div className="hq">
+      <header>
+        <div className="hq-eyebrow">Money</div>
+        <h1 className="hq-title">{collect.length ? `${plural(collect.length, "client")} to collect from` : "Nobody to collect from yet"}</h1>
+        <p className="hq-sub">
+          What a client owes = the loan you fronted + your share of the profit − what they've already sent.
+          Ready means day {PROMO_LAST_DAY} or later, or no play in 10+ days.
+        </p>
+      </header>
+
+      <section className="hq-tiles" aria-label="Money at a glance">
+        <div className="hq-tile">
+          <div className="hq-tile-label">Out with clients</div>
+          <div className="hq-tile-value">{money0(sum(owing))}</div>
+          <div className="hq-tile-sub">{plural(owing.length, "active client")}</div>
         </div>
-        <button className="btn-ghost" onClick={load}>Refresh</button>
-      </div>
-
-      <div className="kpis">
-        <Kpi label="Owed to you" value={money0(sum(owing))} sub={`Loans plus your unpaid share · ${owing.length} client${owing.length === 1 ? "" : "s"}`} />
-        <Kpi label="Ready to collect" value={money0(sum(collect))} sub={`${collect.length} client${collect.length === 1 ? "" : "s"} at day 30+ or gone quiet`} />
-        <Kpi label="Owed by quiet clients" value={money0(sum(quiet))} sub="No play in 10+ days" hot={quiet.length > 0} />
-        <Kpi label="In open bets" value={`${openPlays} play${openPlays === 1 ? "" : "s"}`} sub={needsResult ? `${needsResult} need${needsResult === 1 ? "s" : ""} a result` : "None waiting on a result"} />
-      </div>
-
-      <div className="money-grid">
-        <section className="card" style={{ padding: 0, overflow: "hidden" }}>
-          <div className="collect-head">
-            <div className="section-title" style={{ fontSize: 15 }}>Collect</div>
-            <span className="task-sub">Day 30+ or gone quiet, biggest first</span>
-          </div>
-          {collect.length === 0 && <div className="task-sub" style={{ padding: "0 16px 16px" }}>No one to collect from yet.</div>}
-          {collect.map(r => <CollectRow key={r.c.id} r={r} t={t} onChanged={load} />)}
-          {collect.length > 0 && (
-            <div className="collect-foot"><span className="task-sub">{collect.length} client{collect.length === 1 ? "" : "s"}</span><span className="num" style={{ fontWeight: 650 }}>{money(sum(collect))}</span></div>
-          )}
-        </section>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <section className="card" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-              <div className="section-title" style={{ fontSize: 15 }}>Referral fees</div>
-              <span className="task-sub">$250 each · every 3rd $500</span>
-            </div>
-            <div className="task-sub" style={{ lineHeight: 1.5 }}>
-              Counted from "Referred by" on each client. Only owed when the new client had never signed up anywhere, and paid fees aren't tracked yet, so check before paying.
-            </div>
-            {referrals.length === 0 && <div className="task-sub">No referrals recorded.</div>}
-            {referrals.map(g => (
-              <div key={g.name} className="ref-row">
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontWeight: 600, fontSize: 13 }}>{g.name}</div>
-                  <div className="task-sub">{g.clients.length} referral{g.clients.length === 1 ? "" : "s"}: {g.clients.map(c => c.name).join(", ")}</div>
-                </div>
-                <span className="num" style={{ fontWeight: 600, fontSize: 13 }}>{money0(g.fee)}</span>
-              </div>
-            ))}
-          </section>
-
-          <section className="card" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-              <div className="section-title" style={{ fontSize: 15 }}>Payments inbox</div>
-              <span className="status">Not set up</span>
-            </div>
-            <div className="task-sub" style={{ lineHeight: 1.5 }}>
-              Would read the "you got paid" emails from Venmo and PayPal and let you file each one against a client with one tap. It needs access to the inbox those emails go to. Until then, use Log payment.
-            </div>
-          </section>
+        <div className="hq-tile">
+          <div className="hq-tile-label">Ready to collect</div>
+          <div className="hq-tile-value">{money0(sum(collect))}</div>
+          <div className="hq-tile-sub">{plural(collect.length, "client")}</div>
         </div>
-      </div>
+        <div className="hq-tile">
+          <div className="hq-tile-label">Still in play</div>
+          <div className="hq-tile-value">{money0(sum(working))}</div>
+          <div className="hq-tile-sub">{plural(working.length, "client")} before day {PROMO_LAST_DAY}</div>
+        </div>
+        <div className="hq-tile">
+          <div className="hq-tile-label">Open bets</div>
+          <div className="hq-tile-value">{openPlays}</div>
+          <div className="hq-tile-sub">{needsResult ? `${needsResult} need${needsResult === 1 ? "s" : ""} a result` : "None waiting on a result"}</div>
+        </div>
+      </section>
+
+      <section>
+        <div className="hq-h">
+          <h2>Ready to collect · biggest first</h2>
+          <span className="hq-h-note">Request opens a text with their numbers</span>
+        </div>
+        {collect.length
+          ? <ul className="hq-list">{collect.map(r => <CollectRow key={r.c.id} r={r} t={t} ready onChanged={load} />)}</ul>
+          : <p className="hq-sub">No one is at day {PROMO_LAST_DAY} or quiet yet.</p>}
+      </section>
+
+      <section>
+        <div className="hq-h">
+          <h2>Still in play · closest to day {PROMO_LAST_DAY} first</h2>
+          <span className="hq-h-note">Not time to ask yet</span>
+        </div>
+        {working.length
+          ? <ul className="hq-list">{working.map(r => <CollectRow key={r.c.id} r={r} t={t} onChanged={load} />)}</ul>
+          : <p className="hq-sub">Everyone who owes is ready to collect.</p>}
+      </section>
     </div>
   );
 }
 
-function Kpi({ label, value, sub, hot }: { label: string; value: string; sub: string; hot?: boolean }) {
-  return (
-    <div className="kpi" style={{ borderColor: hot ? "var(--warn)" : undefined }}>
-      <div className="stat-label">{label}</div>
-      <div className="kpi-value">{value}</div>
-      <div className="task-sub" style={{ marginTop: 2 }}>{sub}</div>
-    </div>
-  );
-}
-
-function CollectRow({ r, t, onChanged }: { r: Row; t: string; onChanged: () => void }) {
+function CollectRow({ r, t, ready, onChanged }: { r: Row; t: string; ready?: boolean; onChanged: () => void }) {
   const [logging, setLogging] = useState(false);
   const [amount, setAmount] = useState(r.owes.toFixed(2));
   const [method, setMethod] = useState("Zelle");
@@ -186,10 +154,12 @@ function CollectRow({ r, t, onChanged }: { r: Row; t: string; onChanged: () => v
     `${money(r.loan)} loan + ${money(r.yours)} profit share${r.received > 0.005 ? ` − ${money(r.received)} already sent` : ""} = ${money(r.owes)}.`,
     "Send it over whenever you're ready. Thanks!",
   ].join("\n");
-  const status = r.open > 0 ? { label: `${r.open} bet${r.open === 1 ? "" : "s"} open`, cls: "open" }
-    : askedOn ? { label: `Asked ${askedOn === t ? "today" : shortDate(askedOn)}`, cls: "sent" }
-    : r.cad.lane === "quiet" ? { label: "Quiet", cls: "lost" }
-    : { label: "Not asked", cls: "" };
+  const meta = [
+    r.cad.day != null ? `Day ${r.cad.day}` : "Not started",
+    r.cad.lane === "quiet" && r.cad.quietDays != null ? `quiet ${r.cad.quietDays} days` : null,
+    r.open > 0 ? `${r.open} bet${r.open === 1 ? "" : "s"} still open` : null,
+    askedOn ? `asked ${askedOn === t ? "today" : shortDate(askedOn)}` : null,
+  ].filter(Boolean).join(" · ");
 
   const markAsked = () => {
     setAskedOn(t);
@@ -210,33 +180,33 @@ function CollectRow({ r, t, onChanged }: { r: Row; t: string; onChanged: () => v
   };
 
   return (
-    <div className="collect-row">
-      <div className="collect-main">
-        <Link href={`/clients/${r.c.id}`} style={{ fontWeight: 600 }}>{r.c.name}</Link>
-        <span className="task-sub">{r.cad.day != null ? `day ${r.cad.day}` : "not started"}{r.cad.lane === "quiet" && r.cad.quietDays != null ? ` · quiet ${r.cad.quietDays}d` : ""}</span>
+    <li className="hq-row mn-row">
+      <div className="hq-row-main">
+        <Link href={`/clients/${r.c.id}`} className="hq-name">{r.c.name}</Link>
+        <div className="hq-meta">{meta}</div>
+        <div className="hq-next">Loan {money0(r.loan)} + your share {money0(r.yours)}{r.received > 0.5 ? ` − sent ${money0(r.received)}` : ""}</div>
       </div>
-      <span className="num collect-amt">{money0(r.owes)}</span>
-      <span className={`status ${status.cls}`} style={{ justifySelf: "start" }}>{status.label}</span>
-      <div className="collect-act">
-        {!logging && (
-          <>
-            <a className="btn-ghost" href={smsHref(r.c.phone, msg)} onClick={markAsked}>Request</a>
-            <button className="btn-ghost" onClick={() => setLogging(true)}>Log payment</button>
-          </>
-        )}
-      </div>
+      <span className="mn-amt">{money0(r.owes)}</span>
+      {!logging && (
+        <div className="mn-act">
+          {r.c.phone
+            ? <a className={`hq-chip ${ready ? "due" : "todo"}`} href={smsHref(r.c.phone, msg)} onClick={markAsked}>{askedOn ? "Ask again" : "Request"}</a>
+            : <Link className="hq-chip todo" href={`/clients/${r.c.id}`}>Add number</Link>}
+          <button type="button" className="hq-chip todo" onClick={() => setLogging(true)}>Log payment</button>
+        </div>
+      )}
       {logging && (
-        <div className="collect-log">
+        <div className="mn-log">
           <input className="input num" value={amount} onChange={e => setAmount(e.target.value)} inputMode="decimal" style={{ width: 120 }} aria-label="Amount received" />
-          <select className="input" value={method} onChange={e => setMethod(e.target.value)} style={{ width: 130 }} aria-label="Method">
+          <select className="input" value={method} onChange={e => setMethod(e.target.value)} style={{ width: 140 }} aria-label="Method">
             {METHODS.map(m => <option key={m}>{m}</option>)}
           </select>
-          <button className="btn-primary" style={{ width: "auto", padding: "7px 14px" }} onClick={save}>Save</button>
-          <button className="btn-ghost" onClick={() => setLogging(false)}>Cancel</button>
-          <span className="task-sub">Logged as a payment received today.</span>
+          <button type="button" className="hq-chip due timed" onClick={save}>Save</button>
+          <button type="button" className="hq-chip todo" onClick={() => setLogging(false)}>Cancel</button>
+          <span className="hq-meta">Logged as a payment received today.</span>
           {err && <span style={{ color: "var(--neg)", fontSize: 12 }}>{err}</span>}
         </div>
       )}
-    </div>
+    </li>
   );
 }

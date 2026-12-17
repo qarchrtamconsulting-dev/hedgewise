@@ -906,3 +906,71 @@ a.hq-name:hover { text-decoration: underline; }
   .hq-grid { grid-template-columns: minmax(0, 1fr); }
   .hq-textbtn { min-height: 44px; }
 }
+
+/* ─── Shell: chapters down the left on a wide screen, tabs along the bottom on a phone ─── */
+.side {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px;
+  height: 52px; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.side .brand { margin-right: auto; }
+.side .brand-name { display: inline; }
+.side-foot { display: flex; align-items: center; gap: 8px; }
+.side-foot .btn-ghost { padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+.side-nav {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border-top: 1px solid var(--border);
+}
+.side-link {
+  display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; text-align: left;
+}
+.side-link:hover { color: var(--text); background: var(--surface-2); }
+.side-link.active { color: var(--text); background: var(--accent-soft); }
+.side-num, .side-sub { display: none; }
+.side-text { display: flex; flex-direction: column; min-width: 0; }
+.side-label { font-weight: 600; }
+.side-more { position: relative; }
+.side-more-menu {
+  position: absolute; right: 0; bottom: calc(100% + 12px); min-width: 210px; display: flex; flex-direction: column; padding: 6px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.side-more-menu a { padding: 12px; border-radius: 8px; font-size: 14px; color: var(--text-2); }
+.side-more-menu a:hover, .side-more-menu a.active { background: var(--surface-2); color: var(--text); }
+body { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+
+@media (min-width: 900px) {
+  body { padding-bottom: 0; padding-left: 236px; }
+  .side {
+    position: fixed; top: 0; bottom: 0; left: 0; width: 236px; height: auto; flex-direction: column; align-items: stretch; gap: 16px;
+    padding: 18px 12px 14px; border-bottom: 0; border-right: 1px solid var(--border);
+  }
+  .side .brand { margin-right: 0; padding: 2px 10px; font-size: 15px; }
+  .side-search .search-btn { width: 100%; height: 36px; }
+  .side-search .search-kbd { margin-left: auto; }
+  .side-nav { position: static; display: flex; flex-direction: column; gap: 2px; flex: 1; padding: 0; border-top: 0; background: transparent; }
+  .side-link { justify-content: flex-start; padding: 9px 10px; }
+  .side-num {
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 26px; height: 26px; border-radius: 7px;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+  }
+  .side-link.active .side-num { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .side-sub { display: block; margin-top: 1px; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+  .side-more { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+  .side-more-menu { position: static; min-width: 0; padding: 2px 0 0 36px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+  .side-more-menu a { padding: 7px 10px; font-size: 13px; }
+  .side-foot { justify-content: space-between; padding: 0 2px; }
+  .side-foot .btn-ghost { padding: 6px 12px; font-size: 13px; }
+  .side .account-menu { top: auto; bottom: calc(100% + 8px); left: 0; right: auto; }
+}
+
+/* ─── Money: who to collect from, and who is still being worked ─── */
+.mn-row { flex-wrap: wrap; }
+.mn-amt { font-size: 17px; font-weight: 650; letter-spacing: -0.2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mn-act { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
+.mn-log { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-top: 4px; }
+.mn-log .input { min-height: 40px; }
+@media (max-width: 720px) {
+  .mn-row { flex-direction: row; align-items: center; }
+  .mn-row .hq-row-main { flex: 1 1 180px; }
+  .mn-act { flex: 1 0 100%; justify-content: flex-start; }
+}

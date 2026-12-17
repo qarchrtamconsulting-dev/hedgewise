@@ -4,48 +4,22 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import AccountMenu from "@/components/AccountMenu";
 import CommandBar from "@/components/CommandBar";
-import { today } from "@/lib/db";
-import { loadOps } from "@/lib/ops";
 
-const PRIMARY = [
-  { href: "/", label: "Home" },
-  { href: "/clients", label: "Clients" },
-  { href: "/money", label: "Money", count: "collect" as const },
+// The chapters, in the order Quinn works them: down the left on a wide screen, along the bottom on a phone.
+// Everything older sits under More. No bare numbers next to the names: nobody could tell what they counted.
+const CHAPTERS = [
+  { href: "/", label: "Home", sub: "What to do today" },
+  { href: "/clients", label: "Clients", sub: "Everyone active" },
+  { href: "/money", label: "Money", sub: "Who to collect from" },
 ];
 const MORE = [
-  { href: "/board", label: "Board", count: "due" as const },
-  { href: "/tools", label: "Find a game" },
-  { href: "/promos", label: "Promos" },
+  { href: "/onboarding", label: "Onboarding" },
+  { href: "/board", label: "Board" },
   { href: "/today", label: "Today checklist" },
-  { href: "/onboarding", label: "Onboarding", count: "leads" as const },
+  { href: "/promos", label: "Promos" },
+  { href: "/tools", label: "Find a game" },
   { href: "/playbook", label: "Playbook" },
 ];
-
-type Counts = { due: number; collect: number; leads: number };
-
-/** What needs you: clients with something due today, clients to collect from, people not live yet. */
-let lastCounts: { at: number; n: Counts } | null = null;
-function useCounts(path: string) {
-  const [n, setN] = useState<Counts | null>(lastCounts?.n || null);
-  useEffect(() => {
-    let alive = true;
-    if (lastCounts && Date.now() - lastCounts.at < 60_000) { setN(lastCounts.n); return; }
-    (async () => {
-      try {
-        const { entries } = await loadOps(today());
-        const c = {
-          due: entries.filter(e => e.todo.length).length,
-          collect: entries.filter(e => e.collect).length,
-          leads: entries.filter(e => e.lead).length,
-        };
-        lastCounts = { at: Date.now(), n: c };
-        if (alive) setN(c);
-      } catch {}
-    })();
-    return () => { alive = false; };
-  }, [path]);
-  return n;
-}
 
 function ThemeToggle() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -78,7 +52,7 @@ function ThemeToggle() {
   );
 }
 
-function More({ path, counts }: { path: string; counts: Counts | null }) {
+function More({ path }: { path: string }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   useEffect(() => { setOpen(false); }, [path]);
@@ -91,20 +65,21 @@ function More({ path, counts }: { path: string; counts: Counts | null }) {
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("touchstart", onDown); document.removeEventListener("keydown", onKey); };
   }, [open]);
-  const inMore = MORE.some(l => path.startsWith(l.href));
+  const here = MORE.find(l => path.startsWith(l.href));
   return (
-    <div ref={wrap} className="nav-more">
-      <button className={`nav-link${inMore ? " active" : ""}`} onClick={() => setOpen(o => !o)} aria-expanded={open} aria-haspopup="true">
-        More{counts?.leads ? <span className="nav-count"> · {counts.leads}</span> : null}
+    <div ref={wrap} className="side-more">
+      <button type="button" className={`side-link${here ? " active" : ""}`} onClick={() => setOpen(o => !o)} aria-expanded={open} aria-haspopup="true">
+        <span className="side-num" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+        </span>
+        <span className="side-text">
+          <span className="side-label">More</span>
+          <span className="side-sub">{here ? here.label : "Older pages"}</span>
+        </span>
       </button>
       {open && (
-        <div className="card nav-more-menu">
-          {MORE.map(l => (
-            <Link key={l.href} href={l.href} className={path.startsWith(l.href) ? "active" : ""}>
-              <span>{l.label}</span>
-              {l.count && counts?.[l.count] ? <span className="nav-count">{counts[l.count]}</span> : null}
-            </Link>
-          ))}
+        <div className="side-more-menu">
+          {MORE.map(l => <Link key={l.href} href={l.href} className={path.startsWith(l.href) ? "active" : ""}>{l.label}</Link>)}
         </div>
       )}
     </div>
@@ -113,23 +88,29 @@ function More({ path, counts }: { path: string; counts: Counts | null }) {
 
 export default function TopBar() {
   const path = usePathname() || "/";
-  const counts = useCounts(path);
   return (
-    <header className="topbar">
+    <header className="side">
       <Link href="/" className="brand">
         <span className="brand-mark" />
         <span className="brand-name">Hedgewise</span>
       </Link>
-      <nav className="nav">
-        {PRIMARY.map(l => (
-          <Link key={l.href} href={l.href} className={`nav-link${(l.href === "/" ? path === "/" : path.startsWith(l.href)) ? " active" : ""}`}>
-            {l.label}{l.count && counts?.[l.count] ? <span className="nav-count"> · {counts[l.count]}</span> : null}
-          </Link>
-        ))}
-        <More path={path} counts={counts} />
+      <div className="side-search"><CommandBar /></div>
+      <nav className="side-nav" aria-label="Chapters">
+        {CHAPTERS.map((l, i) => {
+          const on = l.href === "/" ? path === "/" : path.startsWith(l.href);
+          return (
+            <Link key={l.href} href={l.href} className={`side-link${on ? " active" : ""}`} aria-current={on ? "page" : undefined}>
+              <span className="side-num" aria-hidden="true">{i + 1}</span>
+              <span className="side-text">
+                <span className="side-label">{l.label}</span>
+                <span className="side-sub">{l.sub}</span>
+              </span>
+            </Link>
+          );
+        })}
+        <More path={path} />
       </nav>
-      <div className="topbar-right">
-        <CommandBar />
+      <div className="side-foot">
         <AccountMenu />
         <ThemeToggle />
       </div>
