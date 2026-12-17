@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Client, Leg, MOVE_LABEL, MOVE_SIGN, Movement, MoveType, PLAY_TYPES, Play, Settlement,
   fanDuelDay, fetchAll, getDb, money, pct, shortDate, today, tone,
@@ -22,6 +23,7 @@ const smsHref = (phone: string | null | undefined, body: string) => {
 };
 
 export default function ClientPage({ params }: { params: { id: string } }) {
+  const router = useRouter();
   const id = params.id;
   const [client, setClient] = useState<Client | null>(null);
   const [plays, setPlays] = useState<Play[]>([]);
@@ -85,7 +87,12 @@ export default function ClientPage({ params }: { params: { id: string } }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div>
-        <Link href="/clients" className="link" style={{ fontSize: 12 }}>All clients</Link>
+        <button type="button" className="link" style={{ fontSize: 12, background: "none", border: 0, padding: 0, cursor: "pointer" }}
+          onClick={() => {
+            // Go back to wherever this page was opened from (Board, Money, Clients...); fall back to the Board.
+            const fromHere = typeof document !== "undefined" && document.referrer && new URL(document.referrer).host === location.host;
+            if (fromHere || window.history.length > 1) router.back(); else router.push("/");
+          }}>&larr; Back</button>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginTop: 6 }}>
           <div>
             <h1 className="page-title">{client.name}</h1>
