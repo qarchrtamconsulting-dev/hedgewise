@@ -15,8 +15,10 @@ create unique index if not exists capital_movements_sheet_key_uq on capital_move
 create table if not exists sheet_sync_config (
   id int primary key default 1 check (id = 1),
   secret_hash text not null,
+  apply_enabled boolean not null default false,   -- off: every push is a dry run that is logged and changes nothing
   updated_at timestamptz not null default now()
 );
+alter table sheet_sync_config add column if not exists apply_enabled boolean not null default false;
 alter table sheet_sync_config enable row level security;
 
 -- One row per push from the sheet: what changed, or why it was refused.
@@ -38,7 +40,7 @@ end $$;
 create or replace function public.sheet_norm(t text) returns text language sql immutable as
 $$ select lower(regexp_replace(btrim(coalesce(t, '')), '\s+', ' ', 'g')) $$;
 
-create or replace function public.sheet_sync(p_secret text, p_payload jsonb, p_apply boolean default false)
+create or replace function public.sheet_sync_core(p_secret text, p_payload jsonb, p_apply boolean default false)
 returns jsonb
 language plpgsql
 security definer
@@ -252,5 +254,26 @@ begin
 end
 $fn$;
 
+revoke all on function public.sheet_sync_core(text, jsonb, boolean) from public, anon, authenticated;
+
+-- What the sheet calls. Changes are only applied once apply_enabled is switched on;
+-- until then every push is a dry run.
+create or replace function public.sheet_sync(p_secret text, p_payload jsonb, p_apply boolean default true)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare v_on boolean;
+begin
+  select apply_enabled into v_on from sheet_sync_config where id = 1;
+  return sheet_sync_core(p_secret, p_payload, coalesce(p_apply, false) and coalesce(v_on, false));
+end
+$fn$;
 revoke all on function public.sheet_sync(text, jsonb, boolean) from public;
 grant execute on function public.sheet_sync(text, jsonb, boolean) to anon, authenticated;
+
+-- Keys for rows that were imported before the link existed (Dec 16 rebuild). Run once.
+-- plays:       sheet_norm(client name) || '#' || position among that client's sheet plays, by sheet row
+-- settlements: sheet_norm(client name) || '$' || position among that client's sheet payments, by sheet row
+-- loans:       sheet_norm(client name) || '|loan'
