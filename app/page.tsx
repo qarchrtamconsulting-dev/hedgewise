@@ -397,7 +397,8 @@ function StepChip({ r, st, t, win, text, onMark, onFix }: {
 }) {
   if (st.phase === "todo") return <Link href={`/clients/${r.c.id}`} className="hq-chip todo" title={st.why}>{st.label}</Link>;
   if (!r.c.phone) return <Link href={`/clients/${r.c.id}`} className="hq-chip todo" title="No phone number saved for this client">{st.label} · add number</Link>;
-  const body = fillText(text, st.on || win, t);
+  // {DAY} is the day the text goes out: today, or the step's own day when it is still ahead.
+  const body = fillText(text, st.on || win, st.phase === "later" && st.on ? st.on : t);
   const cls = `hq-chip ${st.phase}${st.phase === "due" && st.timed ? " timed" : ""}`;
   if (blanksIn(body).length) return <button type="button" className={cls} title="This text has blanks to fill in first" onClick={onFix}>{st.label} · finish text</button>;
   const tail = st.phase === "waiting" && st.texted ? ` · ${textedLabel(st.texted, t).replace(/^Texted /, "")}` : st.phase === "later" && st.on ? ` · ${shortDay(st.id === "fd_zero" ? addDays(st.on, -1) : st.on).slice(0, 3)}` : "";
@@ -442,7 +443,8 @@ function GroupSheet({ title, purpose, templateId, pick, members, t, win, raw, ed
   const [draft, setDraft] = useState(raw);
   const [copied, setCopied] = useState(false);
   const tpl = TEMPLATES[templateId];
-  const body = fillText(raw, members[0]?.st.on || win, today());
+  const lead = members[0]?.st;
+  const body = fillText(raw, lead?.on || win, lead?.phase === "later" && lead.on ? lead.on : today());
   const blanks = blanksIn(body);
   const sendable = members.filter(m => m.r.c.phone);
   const done = sendable.filter(m => m.st.phase === "waiting").length;
