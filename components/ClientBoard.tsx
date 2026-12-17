@@ -51,7 +51,7 @@ export function Track({ cad, plays, name }: { cad: ClientCadence; plays: Cadence
         const st = bookStyle(c.book);
         return (
           <span key={c.d} className={`bd-cell${c.future ? " future" : ""}${c.today ? " today" : ""}${c.promo ? " promo" : ""}`}
-            title={`Day ${c.d}${c.promo ? " · $500 promo day" : ""}${c.n ? ` · ${c.label}${c.open ? " (open)" : ""}` : ""}`}>
+            title={`Day ${c.d}${c.promo ? " · FanDuel promotion day" : ""}${c.n ? ` · ${c.label}${c.open ? " (open)" : ""}` : ""}`}>
             {c.n > 0 && (
               <i className={`bd-play${c.open ? " open" : ""}`} style={{ borderColor: st.color, background: c.open ? "transparent" : st.color }}>
                 {st.k}
@@ -76,7 +76,7 @@ export default function ClientBoard({ groups }: { groups: BoardGroup[] }) {
         <span><i className="bd-key" style={{ background: "var(--bk-other)" }}>X</i>Other or casino</span>
         <span><i className="bd-key open" />Open bet</span>
         <span><i className="bd-key today" />Today</span>
-        <span><i className="bd-key promo" />$500 promo day</span>
+        <span><i className="bd-key promo" />FanDuel promotion day</span>
       </div>
       {groups.filter(g => g.rows.length).map(g => (
         <section key={g.key} className={`bd-group${g.hot ? " hot" : ""}`}>

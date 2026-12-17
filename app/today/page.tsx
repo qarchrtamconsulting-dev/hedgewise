@@ -259,7 +259,7 @@ export default function TodayPage() {
       }
       switch (e.cad.lane) {
         case "promo":
-          return { ...base, next: e.cad.nextPromoOn ? `$500 promo ${e.cad.nextPromoOn === t ? "today" : dayLabel(e.cad.nextPromoOn)}` : "No $500 promo left", nextSub: betLine(e.c.id) || "Nothing due today" };
+          return { ...base, next: e.cad.nextPromoOn ? `FanDuel promotion ${e.cad.nextPromoOn === t ? "today" : dayLabel(e.cad.nextPromoOn)}` : "No FanDuel promotion left", nextSub: betLine(e.c.id) || "Nothing due today" };
         case "week1":
           return { ...base, next: (e.cad.day || 0) < 1 ? `Starts ${dayLabel(e.cad.startedOn!)}` : "All set for today", nextSub: betLine(e.c.id) || ((e.cad.day || 0) >= 1 ? `Week 1 · ${weekOneStep(e.cad.day!)}` : undefined) };
         case "wrap":
@@ -273,7 +273,7 @@ export default function TodayPage() {
       }
     };
     const G: { lane: Lane; title: string; range: string; rule: string }[] = [
-      { lane: "promo", title: "FanDuel promo days", range: "days 8–30", rule: "$500 FanDuel promo Tue, Thu, Sun · heads-up and screenshots the day before" },
+      { lane: "promo", title: "FanDuel promo days", range: "days 8–30", rule: "FanDuel promotion Tue, Thu, Sun · heads-up and screenshots the day before" },
       { lane: "week1", title: "Week 1", range: "days 1–7", rule: "Min loss, reward stack, $25 bet match, FanDuel promos · start theScore" },
       { lane: "quiet", title: "Gone quiet", range: "no play in 10+ days", rule: "Stopping before day 21 earns about $580 vs $3,300" },
       { lane: "wrap", title: "Wrap-up", range: "day 31+", rule: "Withdraw, collect, ask for referrals" },
@@ -336,10 +336,10 @@ export default function TodayPage() {
       <div className="kpis">
         <Count label="To do" n={rows.length} href="#todo" />
         {zeroOut
-          ? <Count label={`Heads-up for ${promoNext ? wd3(promoNext) : "next"}'s $500`} n={`${zeroDone} of ${zero.length}`} href="#zero" hot={zeroDone < zero.length} />
+          ? <Count label={`Heads-up for ${promoNext ? wd3(promoNext) : "next"}'s FanDuel promotion`} n={`${zeroDone} of ${zero.length}`} href="#zero" hot={zeroDone < zero.length} />
           : promoToday > 0
-            ? <Count label="$500 promos today" n={promoToday} href="#todo" />
-            : <Count label={nextPromo ? `$500 promos ${wd3(nextPromo.d)}` : "$500 promos"} n={nextPromo ? nextPromo.groups.find(g => g.kind === "fd_promo")!.list.length : 0} href="#coming" />}
+            ? <Count label="FanDuel promotions today" n={promoToday} href="#todo" />
+            : <Count label={nextPromo ? `FanDuel promotions ${wd3(nextPromo.d)}` : "FanDuel promotions"} n={nextPromo ? nextPromo.groups.find(g => g.kind === "fd_promo")!.list.length : 0} href="#coming" />}
         <Count label="Needs a result" n={needs.length} href="#needs" hot={needs.length > 0} />
         <Count label="Withdrawals" n={wd.length} href="#withdraw" hot={wd.length > 0} />
       </div>
@@ -583,8 +583,8 @@ function ZeroOut({ zero, done, t, onMark }: { zero: Item[]; done: number; t: str
   const promoOn = promoAfter(t);
   const day = promoOn ? weekdayName(promoOn) : "the next";
   return (
-    <Section id="zero" title={`${day}'s $500 promos · heads-up`} count={zero.length} empty=""
-      sub={`Everyone who should see a $500 FanDuel promo ${day === "the next" ? "next" : day}. Text a heads-up and ask for screenshots; texting checks them off.`}
+    <Section id="zero" title={`${day}'s FanDuel promotions · heads-up`} count={zero.length} empty=""
+      sub={`Everyone who should see a FanDuel promotion ${day === "the next" ? "next" : day}. Text a heads-up and ask for screenshots; texting checks them off.`}
       action={<Link className="btn-ghost" href="/promos">Promo schedule</Link>}>
       <div className="card zero">
         <div className="zero-head">
@@ -634,7 +634,7 @@ function DoneRow({ i, onMark }: { i: Item; onMark: OnMark }) {
 // ─── Clients by stage ─────────────────────────────────────────
 const LANES: { lane: Lane; title: string; rule: string }[] = [
   { lane: "week1", title: "Week 1", rule: "Days 1–7 · FanDuel sequence, start theScore" },
-  { lane: "promo", title: "FanDuel promo days", rule: "Days 8–30 · $500 promo Tue, Thu, Sun" },
+  { lane: "promo", title: "FanDuel promo days", rule: "Days 8–30 · FanDuel promotion Tue, Thu, Sun" },
   { lane: "wrap", title: "Wrap-up", rule: "Day 31+ · collect, ask for referrals" },
   { lane: "quiet", title: "Gone quiet", rule: "No play in 10+ days" },
   { lane: "not_started", title: "No FanDuel yet", rule: "Active, no FanDuel bet logged" },
@@ -645,7 +645,7 @@ function Lanes({ board, t }: { board: Entry[]; t: string }) {
     const { cad } = e;
     if (cad.lane === "week1" && (cad.day || 0) < 1) return `starts ${dayLabel(cad.startedOn!)}`;
     if (cad.lane === "week1") return `day ${cad.day} · ${weekOneStep(cad.day!)}${cad.theScoreFirst ? "" : " · no theScore yet"}`;
-    if (cad.lane === "promo") return `day ${cad.day}${cad.nextPromoOn ? ` · $500 ${cad.nextPromoOn === t ? "today" : wd3(cad.nextPromoOn)}` : " · no $500 promo left"}`;
+    if (cad.lane === "promo") return `day ${cad.day}${cad.nextPromoOn ? ` · FanDuel promotion ${cad.nextPromoOn === t ? "today" : wd3(cad.nextPromoOn)}` : " · no FanDuel promotion left"}`;
     if (cad.lane === "wrap") return `day ${cad.day} · owes ${money0(e.owes)}`;
     if (cad.lane === "quiet") return `quiet ${cad.quietDays}d · owes ${money0(e.owes)}`;
     if (cad.lastPlay) return `last play ${dayLabel(cad.lastPlay)}`;

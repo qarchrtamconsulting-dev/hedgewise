@@ -14,7 +14,7 @@ const first = (n: string) => n.split(" ")[0];
 
 function hitLabel(h: PromoHit) {
   if (h.kind === "tsb250") return "theScore $250";
-  return `FanDuel $500${h.n ? ` #${h.n}` : ""}`;
+  return `FanDuel promotion${h.n ? ` #${h.n}` : ""}`;
 }
 function note(p: PromoPlan, h: PromoHit | undefined, tsb: PromoHit | undefined) {
   if (p.e.cad.lane === "quiet") return { text: `Quiet since ${p.e.cad.lastPlay ? dayLabel(p.e.cad.lastPlay) : "—"}, check they're still in`, tone: "warn" };
@@ -67,8 +67,8 @@ export default function PromosPage() {
     const f = first(p.e.c.name);
     const h5 = p.hits.find(h => h.date === d && h.kind === "fd500");
     const h2 = p.hits.find(h => h.date === d && h.kind === "tsb250");
-    if (h5 && h2) return `Hey ${f}! You should see a $500 FanDuel promo ${whenWord(d, t)}, and your theScore $250 match should be in. Can you send me screenshots of FanDuel and theScore?`;
-    if (h5) return `Hey ${f}! You should be getting a $500 FanDuel promo ${whenWord(d, t)}. Can you send me a screenshot of your FanDuel home screen when it shows up?`;
+    if (h5 && h2) return `Hey ${f}! You should see a FanDuel promotion ${whenWord(d, t)}, and your theScore $250 match should be in. Can you send me screenshots of FanDuel and theScore?`;
+    if (h5) return `Hey ${f}! You should be getting a FanDuel promotion ${whenWord(d, t)}. Can you send me a screenshot of your FanDuel home screen when it shows up?`;
     return `Hey ${f}, your theScore $250 match should be in. Can you send me a screenshot of theScore?`;
   };
 
@@ -76,7 +76,7 @@ export default function PromosPage() {
     <div style={{ maxWidth: 1180, margin: "0 auto", display: "flex", flexDirection: "column", gap: 18 }}>
       <div>
         <h1 className="page-title">Promos</h1>
-        <p className="page-sub">Who should see a promo in the next week, from each client&apos;s day number. FanDuel $500 on days 8–30 (Tue, Thu, Sun); theScore $250 three days after the first theScore bet.</p>
+        <p className="page-sub">Who should see a promo in the next week, from each client&apos;s day number. FanDuel promotion on days 8–30 (Tue, Thu, Sun); theScore $250 three days after the first theScore bet.</p>
       </div>
 
       {/* Desktop: the week at a glance */}
@@ -88,7 +88,7 @@ export default function PromosPage() {
             return (
               <div key={d} className={`pr-dayhead${k === 1 ? " next" : ""}${k === 0 ? " today" : ""}`}>
                 <b>{k === 0 ? "Today" : dayLabel(d)}</b>
-                <span className="pr-c500">{x?.n500 ? `${x.n500} × $500` : "—"}</span>
+                <span className="pr-c500">{x?.n500 ? `${x.n500} × FanDuel` : "—"}</span>
                 {x?.n250 ? <span className="pr-c250">{x.n250} × $250</span> : null}
               </div>
             );
@@ -105,7 +105,7 @@ export default function PromosPage() {
               <div key={d} className={`pr-cell${k === 1 ? " next" : ""}`}>
                 {p.hits.filter(h => h.date === d).map((h, i) => (
                   <span key={i} className={`pr-pill ${h.kind}${h.first || h.last ? " edge" : ""}`}>
-                    {h.kind === "tsb250" ? "tS $250" : `$500${h.n ? ` #${h.n}` : ""}${h.first ? " · 1st" : h.last ? " · last" : ""}`}
+                    {h.kind === "tsb250" ? "tS $250" : `FanDuel${h.n ? ` #${h.n}` : ""}${h.first ? " · 1st" : h.last ? " · last" : ""}`}
                   </span>
                 ))}
               </div>
@@ -127,7 +127,7 @@ export default function PromosPage() {
                 <div className={`section-title${d === addDays(t, 1) ? " pr-next" : ""}`} style={{ fontSize: 16 }}>
                   {d === t ? "Today" : d === addDays(t, 1) ? `Tomorrow · ${dayLabel(d)}` : dayLabel(d)}
                 </div>
-                <div className="task-sub">{[n500 ? `${n500} × FanDuel $500` : "", n250 ? `${n250} × theScore $250` : ""].filter(Boolean).join(" · ")}</div>
+                <div className="task-sub">{[n500 ? `${n500} × FanDuel promotion` : "", n250 ? `${n250} × theScore $250` : ""].filter(Boolean).join(" · ")}</div>
               </div>
             </div>
             <div className="pr-list">

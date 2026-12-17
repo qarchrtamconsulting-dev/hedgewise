@@ -1,5 +1,5 @@
 // The morning list: every live client in start order, with the stage they're in and the labels that say
-// what they need. Labels stack (a client can be on the $500 list and have an open bet); each is a tab.
+// what they need. Labels stack (a client can be on the FanDuel promotion list and have an open bet); each is a tab.
 import { money0 } from "@/lib/db";
 import { PROMO_LAST_DAY, addDays, dayLabel, weekdayName } from "@/lib/cadence";
 import { markKey } from "@/lib/ops";
@@ -12,7 +12,7 @@ export type LabelKey = "promo" | "tsb" | "open" | "thescore" | "soon" | "collect
 export const LABEL_ORDER: LabelKey[] = ["promo", "tsb", "open", "thescore", "soon", "collect", "quiet", "nofd"];
 export type StageKey = "day1" | "build" | "window" | "wrap" | "none";
 
-export const STAGE_NAME: Record<StageKey, string> = { day1: "Day 1", build: "Build", window: "$500 window", wrap: "Wrap-up", none: "No FanDuel" };
+export const STAGE_NAME: Record<StageKey, string> = { day1: "Day 1", build: "Build", window: "FanDuel promotion", wrap: "Wrap-up", none: "No FanDuel" };
 export const stageOf = (day: number | null): StageKey =>
   day == null ? "none" : day <= 2 ? "day1" : day <= 7 ? "build" : day <= PROMO_LAST_DAY ? "window" : "wrap";
 
@@ -45,7 +45,7 @@ export function whenWord(date: string, today: string) {
 export function labelName(k: LabelKey, today: string) {
   const d = nextPromoDay(today);
   switch (k) {
-    case "promo": return d === today ? "$500 today" : d === addDays(today, 1) ? "$500 tomorrow" : `$500 ${wdShort(d)}`;
+    case "promo": return d === today ? "FanDuel promotion today" : d === addDays(today, 1) ? "FanDuel promotion tomorrow" : `FanDuel promotion ${wdShort(d)}`;
     case "tsb": return "theScore $250";
     case "open": return "Open bet";
     case "thescore": return "Start theScore";
@@ -85,17 +85,17 @@ export function morningRows(entries: OpsEntry[], marks: Map<string, OpsMark>, to
       const top = labels[0];
       if (top === "promo" && promoHit) {
         const which = promoHit.n ? ` · #${promoHit.n}${promoHit.first ? ", first one" : promoHit.last ? ", last one" : ""}` : plan.missed ? " · none logged yet" : "";
-        next = `$500 ${whenWord(promoDay, today).replace("on ", "")}${which}`; nextTone = plan.missed ? "warn" : "hot";
+        next = `FanDuel promotion ${whenWord(promoDay, today).replace("on ", "")}${which}`; nextTone = plan.missed ? "warn" : "hot";
       } else if (top === "tsb" && tsb) {
         next = tsb.lateDays ? `theScore $250 · due ${tsb.lateDays}d ago` : `theScore $250 ${whenWord(tsb.date, today)}`; nextTone = "hot";
       } else if (top === "open") {
         next = `${openPlays[0].promo || "Play"} open${openPlays.length > 1 ? ` · +${openPlays.length - 1} more` : ""}`;
       } else if (top === "thescore") next = "Start theScore";
-      else if (top === "soon" && firstSoon) next = `First $500 ${whenWord(firstSoon.date, today)}`;
+      else if (top === "soon" && firstSoon) next = `First FanDuel promotion ${whenWord(firstSoon.date, today)}`;
       else if (top === "collect") next = `Collect ${money0(e.owes)}`;
       else if (top === "quiet") { next = e.cad.lastPlay ? `No play since ${dayLabel(e.cad.lastPlay)}` : "No plays yet"; nextTone = "warn"; }
       else if (top === "nofd") next = "No FanDuel bet yet";
-      else if (e.cad.nextPromoOn) next = `Next $500 ${dayLabel(e.cad.nextPromoOn)}`;
+      else if (e.cad.nextPromoOn) next = `Next FanDuel promotion ${dayLabel(e.cad.nextPromoOn)}`;
       else next = stage === "wrap" ? "Wrap-up" : "Nothing due";
 
       const firstPlay = e.raw.map(p => p.placed_on).filter(Boolean).sort()[0] || "9999";
@@ -113,10 +113,10 @@ export function textFor(r: MorningRow, k: LabelKey | undefined, today: string): 
   const promoDay = nextPromoDay(today);
   switch (k) {
     case "promo":
-      return `Hey ${f}! You should be getting a $500 FanDuel promo ${whenWord(promoDay, today)}. Can you send me a screenshot of your FanDuel home screen when it shows up?`;
+      return `Hey ${f}! You should be getting a FanDuel promotion ${whenWord(promoDay, today)}. Can you send me a screenshot of your FanDuel home screen when it shows up?`;
     case "soon": {
       const h = r.plan.hits.find(x => x.kind === "fd500" && x.first);
-      return `Hey ${f}! Heads up, your first $500 FanDuel promo should land ${h ? whenWord(h.date, today) : "this week"}. I'll text you that morning`;
+      return `Hey ${f}! Heads up, your first FanDuel promotion should land ${h ? whenWord(h.date, today) : "this week"}. I'll text you that morning`;
     }
     case "tsb": return `Hey ${f}, your theScore $250 match should be in. Can you send me a screenshot of theScore?`;
     case "open": return `Hey ${f}, can you send me a screenshot of your open bets when you get a sec?`;

@@ -101,7 +101,7 @@ function JourneyCard({ startedOn, day, counted, today }: { startedOn: string | n
     }
     const bands = [
       { from: 1, to: 7, label: "Week 1" },
-      { from: PROMO_FIRST_DAY, to: PROMO_LAST_DAY, label: "FanDuel promo days · $500 Tue, Thu, Sun" },
+      { from: PROMO_FIRST_DAY, to: PROMO_LAST_DAY, label: "FanDuel promotion days · Tue, Thu, Sun" },
       ...(end > PROMO_LAST_DAY ? [{ from: PROMO_LAST_DAY + 1, to: end, label: "Wrap-up" }] : []),
     ].map(b => ({ ...b, left: x(b.from) - (b.from === 1 ? pad : 2), right: x(b.to) + (b.to === end ? pad : -2) }));
     const ticks = [1, 5, 10, 15, 20, 25, 30, ...(end > 30 ? [end] : [])].filter((d, i, a) => d <= end && a.indexOf(d) === i);
@@ -136,7 +136,7 @@ function JourneyCard({ startedOn, day, counted, today }: { startedOn: string | n
         <div className="journey-axis" style={{ top: AXIS }} />
         {layout.promoDays.map(pd => (
           <span key={pd.d} className={`journey-promo${pd.hit ? " hit" : pd.future ? "" : " missed"}`} style={{ left: pd.x, top: AXIS + 1 }}
-            title={`Day ${pd.d}: $500 FanDuel promo${pd.hit ? " played" : pd.future ? "" : " (no FanDuel play logged)"}`} />
+            title={`Day ${pd.d}: FanDuel promotion${pd.hit ? " played" : pd.future ? "" : " (no FanDuel play logged)"}`} />
         ))}
         {layout.todayX != null && (
           <>
@@ -165,7 +165,7 @@ function JourneyCard({ startedOn, day, counted, today }: { startedOn: string | n
         ))}
         <span><i style={{ background: "var(--bk-other)" }} />Other or casino</span>
         <span><i className="ring" />Open bet</span>
-        <span><i className="promo" />$500 promo day</span>
+        <span><i className="promo" />FanDuel promotion day</span>
       </div>
     </section>
   );

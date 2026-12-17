@@ -185,8 +185,8 @@ export interface Task {
 }
 
 export const KIND_LABEL: Record<TaskKind, string> = {
-  fd_promo: "$500 FanDuel promo",
-  fd_check_in: "Heads-up · $500 promo next",
+  fd_promo: "FanDuel promotion",
+  fd_check_in: "Heads-up · FanDuel promotion next",
   fd_reward_stack: "FanDuel reward stack",
   tsb_match: "theScore $250 deposit match",
   fd_week1_promo: "FanDuel promo (week 1)",
@@ -235,12 +235,12 @@ export function tasksOn(c: ClientCadence, plays: CadencePlay[], date: string): T
   if (ahead != null) {
     const promoDay = n + ahead;
     if (promoDay >= PROMO_FIRST_DAY && promoDay <= PROMO_LAST_DAY) {
-      add({ kind: "fd_check_in", title: `Heads-up for ${weekdayName(addDays(date, ahead))}'s $500 promo`,
+      add({ kind: "fd_check_in", title: `Heads-up for ${weekdayName(addDays(date, ahead))}'s FanDuel promotion`,
         detail: "Should get one · ask for screenshots", send: "checkin", done: false });
     }
   }
   if (PROMO_WEEKDAYS.has(wd) && n >= PROMO_FIRST_DAY && n <= PROMO_LAST_DAY) {
-    add({ kind: "fd_promo", title: "$500 FanDuel promo", detail: `Day ${n} · deposit match, risk-free bet or bet match`, done: fanDuelSince });
+    add({ kind: "fd_promo", title: "FanDuel promotion", detail: `Day ${n} · deposit match, risk-free bet or bet match`, done: fanDuelSince });
   }
   return out;
 }

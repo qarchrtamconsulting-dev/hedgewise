@@ -53,7 +53,7 @@ function nextOf(e: OpsEntry, t: string): Next {
   }
   switch (e.cad.lane) {
     case "quiet": return { title: e.cad.lastPlay ? `No play since ${dayLabel(e.cad.lastPlay)}` : "No plays yet", sub: bets || undefined, tone: "warn" };
-    case "promo": return { title: e.cad.nextPromoOn ? `$500 promo ${e.cad.nextPromoOn === t ? "today" : wd3(e.cad.nextPromoOn)}` : "No $500 promo left", sub: bets || "Nothing due today" };
+    case "promo": return { title: e.cad.nextPromoOn ? `FanDuel promotion ${e.cad.nextPromoOn === t ? "today" : wd3(e.cad.nextPromoOn)}` : "No FanDuel promotion left", sub: bets || "Nothing due today" };
     case "week1": return { title: (e.cad.day || 0) < 1 ? `Starts ${dayLabel(e.cad.startedOn!)}` : `Week 1 · ${weekOneStep(e.cad.day!)}`, sub: bets || "Nothing due today" };
     case "wrap": return { title: e.owes > 0.5 ? `Collect ${money0(e.owes)}` : "Settled up", sub: bets || (e.cad.lastPlay ? `Last play ${dayLabel(e.cad.lastPlay)}` : undefined) };
     default: return { title: "—" };
