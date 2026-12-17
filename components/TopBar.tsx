@@ -1,24 +1,23 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import AccountMenu from "@/components/AccountMenu";
 import CommandBar from "@/components/CommandBar";
 
 // The chapters, in the order Quinn works them: down the left on a wide screen, along the bottom on a phone.
-// Everything older sits under More. No bare numbers next to the names: nobody could tell what they counted.
+// No dropdown and no bare numbers next to the names. The older pages (Board, Today checklist, Promos,
+// Find a game, Playbook) are out of the menu; they still open from their address and from "Find a client".
+const I = (d: React.ReactNode) => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
+);
 const CHAPTERS = [
-  { href: "/", label: "Home", sub: "What to do today" },
-  { href: "/clients", label: "Clients", sub: "Everyone active" },
-  { href: "/money", label: "Money", sub: "Who to collect from" },
-];
-const MORE = [
-  { href: "/onboarding", label: "Onboarding" },
-  { href: "/board", label: "Board" },
-  { href: "/today", label: "Today checklist" },
-  { href: "/promos", label: "Promos" },
-  { href: "/tools", label: "Find a game" },
-  { href: "/playbook", label: "Playbook" },
+  { href: "/", label: "Home", sub: "What to do today", icon: I(<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />) },
+  { href: "/clients", label: "Clients", sub: "Everyone active", icon: I(<><circle cx="9.5" cy="7.5" r="3.5" /><path d="M3 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 4.3a3.5 3.5 0 0 1 0 6.4M21 20v-1a5 5 0 0 0-3-4.6" /></>) },
+  { href: "/money", label: "Money", sub: "Where your money is", icon: I(<path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />) },
+  { href: "/onboarding", label: "Onboarding", sub: "New referrals", icon: I(<><circle cx="9" cy="7.5" r="3.5" /><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M19 8v6M16 11h6" /></>) },
+  { href: "/analytics", label: "Analytics", sub: "How it's going", icon: I(<path d="M5 20V11M12 20V4M19 20v-6" />) },
+  { href: "/links", label: "Links", sub: "Saved links and texts", icon: I(<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />) },
 ];
 
 function ThemeToggle() {
@@ -52,40 +51,6 @@ function ThemeToggle() {
   );
 }
 
-function More({ path }: { path: string }) {
-  const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
-  useEffect(() => { setOpen(false); }, [path]);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent | TouchEvent) => { if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("touchstart", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("touchstart", onDown); document.removeEventListener("keydown", onKey); };
-  }, [open]);
-  const here = MORE.find(l => path.startsWith(l.href));
-  return (
-    <div ref={wrap} className="side-more">
-      <button type="button" className={`side-link${here ? " active" : ""}`} onClick={() => setOpen(o => !o)} aria-expanded={open} aria-haspopup="true">
-        <span className="side-num" aria-hidden="true">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
-        </span>
-        <span className="side-text">
-          <span className="side-label">More</span>
-          <span className="side-sub">{here ? here.label : "Older pages"}</span>
-        </span>
-      </button>
-      {open && (
-        <div className="side-more-menu">
-          {MORE.map(l => <Link key={l.href} href={l.href} className={path.startsWith(l.href) ? "active" : ""}>{l.label}</Link>)}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function TopBar() {
   const path = usePathname() || "/";
   return (
@@ -101,6 +66,7 @@ export default function TopBar() {
           return (
             <Link key={l.href} href={l.href} className={`side-link${on ? " active" : ""}`} aria-current={on ? "page" : undefined}>
               <span className="side-num" aria-hidden="true">{i + 1}</span>
+              <span className="side-ico">{l.icon}</span>
               <span className="side-text">
                 <span className="side-label">{l.label}</span>
                 <span className="side-sub">{l.sub}</span>
@@ -108,7 +74,6 @@ export default function TopBar() {
             </Link>
           );
         })}
-        <More path={path} />
       </nav>
       <div className="side-foot">
         <AccountMenu />

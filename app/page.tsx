@@ -230,17 +230,39 @@ export default function Home() {
 
   if (!ready) return <div className="hq"><p className="hq-sub">Loading…</p></div>;
 
+  // The hero: how far through today's texts he is, and one button that starts the next batch.
+  const dueTexts = rows.reduce((s, r) => s + r.chips.filter(x => x.timed && x.phase === "due").length, 0);
+  const sentToday = marks.filter(m => new Date(m.created_at).toLocaleDateString("en-CA") === t).length;
+  const ringTotal = sentToday + dueTexts;
+  const ringC = 2 * Math.PI * 52;
+  const startGroup = groups.find(g => g.due && g.timed && !g.pick) || groups.find(g => g.due && !g.pick) || null;
+
   return (
     <div className="hq">
-      <header>
-        <div className="hq-eyebrow">{longDate(t)}</div>
-        <h1 className="hq-title">
-          {dueToday.length ? `${plural(dueToday.length, "client")} need${dueToday.length === 1 ? "s" : ""} you today` : open.length ? "Nothing urgent today" : "You're caught up"}
-        </h1>
-        <p className="hq-sub">
-          {rows.length} active{open.length - dueToday.length > 0 ? ` · ${open.length - dueToday.length} more with something open` : ""}{stats.lastPlay ? ` · bets logged through ${shortDay(stats.lastPlay)}` : ""}
-          {stats.closing ? <span className="hq-alert"> · {stats.closing} FanDuel {stats.closing === 1 ? "window closes" : "windows close"} within 24h</span> : null}
-        </p>
+      <header className="hq-hero">
+        <div className="hq-hero-main">
+          <div className="hq-eyebrow">{longDate(t)}</div>
+          <h1 className="hq-title">
+            {dueToday.length ? `${plural(dueToday.length, "client")} need${dueToday.length === 1 ? "s" : ""} you today` : open.length ? "Nothing urgent today" : "You're caught up"}
+          </h1>
+          <p className="hq-sub">
+            {rows.length} active{open.length - dueToday.length > 0 ? ` · ${open.length - dueToday.length} more with something open` : ""}{stats.lastPlay ? ` · bets logged through ${shortDay(stats.lastPlay)}` : ""}
+            {stats.closing ? <span className="hq-alert"> · {stats.closing} FanDuel {stats.closing === 1 ? "window closes" : "windows close"} within 24h</span> : null}
+          </p>
+          {startGroup && (
+            <button type="button" className="hq-start" onClick={() => setOpenGroup(startGroup.id)}>
+              <span>{startGroup.timed ? "Start" : "Next"}: {startGroup.title}</span>
+              <span className="hq-start-n">{startGroup.due}</span>
+            </button>
+          )}
+        </div>
+        <div className="hq-ring" role="img" aria-label={`${sentToday} of ${ringTotal} texts sent today`}>
+          <svg viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
+            <circle cx="60" cy="60" r="52" className="hq-ring-track" />
+            <circle cx="60" cy="60" r="52" className="hq-ring-fill" strokeDasharray={ringC} strokeDashoffset={ringTotal ? ringC * (1 - sentToday / ringTotal) : ringC} transform="rotate(-90 60 60)" />
+          </svg>
+          <div className="hq-ring-in"><b>{sentToday}</b><span>of {ringTotal} sent today</span></div>
+        </div>
       </header>
 
       {err && <div className="banner" style={{ color: "var(--neg)" }}>{err}</div>}

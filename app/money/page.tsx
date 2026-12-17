@@ -46,7 +46,7 @@ export default function MoneyPage() {
         setTexts(ov);
       } catch { setTexts({}); }
       try {
-        const ms = await fetchAll<{ client_id: string; due_on: string }>((a, b) => db.from("task_marks").select("client_id,due_on").eq("kind", "collect_request").range(a, b));
+        const ms = await fetchAll<{ client_id: string; due_on: string }>((a, b) => db.from("task_marks").select("client_id,due_on").eq("kind", "wrap_text").range(a, b));
         const m = new Map<string, string>();
         ms.forEach(x => { if (!m.has(x.client_id) || x.due_on > m.get(x.client_id)!) m.set(x.client_id, x.due_on); });
         setAsked(m);
@@ -145,7 +145,7 @@ function CollectRow({ r, t, wrapTpl, venmoTpl, onChanged }: { r: Row; t: string;
   // Quinn's wrap-up, his way: withdraw from the apps they've done (listed), then the Venmo screenshot. No sums in the text.
   const withdrawMsg = wrapText(wrapTpl, r.books);
   const meta = [
-    r.cad.day != null ? `Day ${r.cad.day}` : "Not started",
+    r.cad.day != null ? `Day ${r.cad.day}` : "No FanDuel bet",
     r.cad.lane === "quiet" && r.cad.quietDays != null ? `quiet ${r.cad.quietDays} days` : null,
     r.open > 0 ? `${r.open} bet${r.open === 1 ? "" : "s"} still open` : null,
     askedOn ? `withdraw text sent ${askedOn === t ? "today" : shortDate(askedOn)}` : null,
@@ -155,7 +155,7 @@ function CollectRow({ r, t, wrapTpl, venmoTpl, onChanged }: { r: Row; t: string;
     setAskedOn(t);
     (async () => {
       const db = await getDb();
-      await db.from("task_marks").upsert({ client_id: r.c.id, kind: "collect_request", due_on: t, status: "texted", created_at: new Date().toISOString() }, { onConflict: "client_id,kind,due_on" });
+      await db.from("task_marks").upsert({ client_id: r.c.id, kind: "wrap_text", due_on: t, status: "texted", created_at: new Date().toISOString() }, { onConflict: "client_id,kind,due_on" });
     })().catch(() => {});
   };
   const save = async () => {

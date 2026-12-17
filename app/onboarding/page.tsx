@@ -1,52 +1,52 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Client, fetchAll, getDb, shortDate, today } from "@/lib/db";
-import { cadenceFor, dayOn, offerBooksOf, toCadencePlay } from "@/lib/cadence";
+import { Client, fetchAll, getDb, today } from "@/lib/db";
+import { cadenceFor, toCadencePlay } from "@/lib/cadence";
 import type { PlayLike } from "@/lib/cadence";
-import { INTAKE_FORM, OFFERS, STAGE_RANK, Stage, buildSignupMessage } from "@/lib/playbook";
+import { TEMPLATES } from "@/lib/command";
+import {
+  OB_ALL_KINDS, OB_KIND, OB_KIND_LABEL, OB_SHORT, OB_STAGES, WAIT_WARN_DAYS,
+  checkReferral, daysFrom, fillFirst, groupReferrers, obState, shortDay, statusFor,
+} from "@/lib/onboard";
+import type { ObAction, ObMark, ObState, RefGroup } from "@/lib/onboard";
 
-type Step = "call" | "form" | "venmo" | "links" | "funded" | "bet";
-const STEPS: { key: Step; label: string }[] = [
-  { key: "call", label: "Intro call" },
-  { key: "form", label: "Google Form" },
-  { key: "venmo", label: "Venmo checklist" },
-  { key: "links", label: "FD + DK links" },
-  { key: "funded", label: "Funded" },
-  { key: "bet", label: "First bet" },
-];
-const MANUAL: Step[] = ["call", "form", "venmo", "links", "funded"];
-type LeadClient = Client & { created_at?: string | null; call_at?: string | null };
+// Onboarding: every referral who has not placed a first bet yet, with one button for their next step.
+// Progress lives in task_marks (kinds "ob_*"); the wording of each text lives in app_settings.
+
+type Person = Client & { created_at?: string | null };
 type CPlay = PlayLike & { client_id: string };
-interface StepState { done: boolean; date: string | null; auto: boolean }
-interface Lead { c: LeadClient; steps: Record<Step, StepState>; current: Step | null; formSent: string | null; others: string[]; live: boolean; startedOn: string | null }
+interface Row { c: Person; st: ObState; venmoOn: string | null }
 
-const DEFAULT_FORM_TEXT = "Hey {first}, great talking with you! Here's the quick form to get you set up: {form}";
-const FD_DK = OFFERS.filter(o => o.key === "fd-sb" || o.key === "dk-sb");
+type TextKey = "ob_welcome" | "ob_fanduel" | "pack_dk" | "venmo";
+const TEXTS: { key: TextKey; setting: string; title: string; add: string; when: string }[] = [
+  { key: "ob_welcome", setting: "hq_tpl_ob_welcome", title: "Welcome text", add: "Add your welcome text", when: "The first text a new referral gets." },
+  { key: "ob_fanduel", setting: "hq_tpl_ob_fanduel", title: "FanDuel signup text", add: "Add your FanDuel text", when: "Goes out once they reply." },
+  { key: "pack_dk", setting: "hq_tpl_pack_dk", title: "DraftKings signup text", add: "Add your DraftKings text", when: "Goes out once FanDuel is done." },
+  { key: "venmo", setting: "blueprint_venmo", title: "Venmo check", add: "Add your Venmo check", when: "Optional. Send it any time before money moves." },
+];
+const TEXT_BY = Object.fromEntries(TEXTS.map(x => [x.key, x])) as Record<TextKey, (typeof TEXTS)[number]>;
+type Texts = Record<TextKey, string>;
+
 const smsHref = (phone: string | null | undefined, body: string) => {
   let digits = (phone || "").replace(/[^\d+]/g, "");
   if (/^\d{10}$/.test(digits)) digits = `+1${digits}`;
   return `sms:${digits}?&body=${encodeURIComponent(body)}`;
 };
-const firstName = (name: string) => name.split(" ")[0];
-const fill = (tpl: string, first: string) => tpl.split("{first}").join(first).split("{form}").join(INTAKE_FORM);
+const plural = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
 const localDay = (iso: string) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-const callLabel = (iso: string, t: string) => {
-  const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const day = localDay(iso);
-  return day === t ? `${time} today` : `${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}, ${time}`;
-};
+
+const Close = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+);
 
 export default function OnboardingPage() {
-  const [clients, setClients] = useState<LeadClient[]>([]);
+  const [clients, setClients] = useState<Person[]>([]);
   const [plays, setPlays] = useState<CPlay[]>([]);
-  const [marks, setMarks] = useState<{ client_id: string; step: Step; done_on: string }[]>([]);
-  const [funding, setFunding] = useState<{ client_id: string; date: string | null }[]>([]);
-  const [books, setBooks] = useState<{ client_id: string; offer: string; stage: Stage }[]>([]);
-  const [formSent, setFormSent] = useState<Map<string, string>>(new Map());
-  const [texts, setTexts] = useState<{ form: string; venmo: string }>({ form: DEFAULT_FORM_TEXT, venmo: "" });
-  const [adding, setAdding] = useState(false);
+  const [marks, setMarks] = useState<ObMark[]>([]);
+  const [saved, setSaved] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<TextKey | null>(null);
+  const [allRefs, setAllRefs] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -55,408 +55,417 @@ export default function OnboardingPage() {
   const load = useCallback(async () => {
     try {
       const db = await getDb();
-      const [cs, ps, ls, mv, cb] = await Promise.all([
-        fetchAll<LeadClient>((a, b) => db.from("clients").select("*").range(a, b)),
-        fetchAll<CPlay>((a, b) => db.from("plays").select("client_id,status,promo,book,placed_on,legs(book,side,event_time)").neq("status", "void").range(a, b)),
-        fetchAll<any>((a, b) => db.from("lead_steps").select("client_id,step,done_on").range(a, b)),
-        fetchAll<any>((a, b) => db.from("capital_movements").select("client_id,date,type,amount").in("type", ["sent_to_client", "opening_balance"]).range(a, b)),
-        fetchAll<any>((a, b) => db.from("client_books").select("client_id,offer,stage").in("offer", ["fd-sb", "dk-sb"]).range(a, b)),
+      const [cs, ps, ms, st] = await Promise.all([
+        fetchAll<Person>((a, b) => db.from("clients").select("id,name,phone,email,state,split,status,referred_by,notes,approved_books,created_at").order("id").range(a, b)),
+        fetchAll<CPlay>((a, b) => db.from("plays").select("client_id,status,promo,book,placed_on,legs(book,side,event_time)").neq("status", "void").order("id").range(a, b)),
+        fetchAll<ObMark>((a, b) => db.from("task_marks").select("client_id,kind,due_on,status,created_at").in("kind", OB_ALL_KINDS).order("due_on").range(a, b)),
+        db.from("app_settings").select("key,value").in("key", TEXTS.map(x => x.setting)),
       ]);
-      setClients(cs); setPlays(ps); setMarks(ls); setBooks(cb);
-      setFunding(mv.filter((m: any) => Number(m.amount) > 0).map((m: any) => ({ client_id: m.client_id, date: m.date })));
-      const [sentMarks, settings] = await Promise.all([
-        fetchAll<any>((a, b) => db.from("task_marks").select("client_id,due_on").eq("kind", "lead_form_sent").range(a, b)).catch(() => []),
-        db.from("app_settings").select("key,value").in("key", ["blueprint_form", "blueprint_venmo"]),
-      ]);
-      const fs = new Map<string, string>();
-      (sentMarks as any[]).forEach(m => { if (!fs.has(m.client_id) || m.due_on > fs.get(m.client_id)!) fs.set(m.client_id, m.due_on); });
-      setFormSent(fs);
-      const kv = new Map<string, string>(((settings as any).data || []).map((r: any) => [r.key, r.value]));
-      setTexts({ form: kv.get("blueprint_form") || DEFAULT_FORM_TEXT, venmo: kv.get("blueprint_venmo") || "" });
-      setLoaded(true);
-    } catch (e: any) {
-      const m = e?.message || String(e);
-      setErr(/lead_steps|call_at|does not exist|schema cache/i.test(m) ? "The onboarding tables aren't set up yet. Run supabase/leads.sql in Supabase." : m);
-    }
+      if ((st as any).error) throw (st as any).error;
+      const kv: Record<string, string> = {};
+      (((st as any).data || []) as { key: string; value: string }[]).forEach(r => { kv[r.key] = r.value; });
+      setClients(cs); setPlays(ps); setMarks(ms); setSaved(kv);
+      setErr(null); setLoaded(true);
+    } catch (e: any) { setErr(e?.message || String(e)); }
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const leads = useMemo<Lead[]>(() => {
-    const playsBy = new Map<string, ReturnType<typeof toCadencePlay>[]>();
-    plays.forEach(p => { const a = playsBy.get(p.client_id) || []; a.push(toCadencePlay(p)); playsBy.set(p.client_id, a); });
-    const markBy = new Map<string, string>();
-    marks.forEach(m => markBy.set(`${m.client_id}|${m.step}`, m.done_on));
-    const fundBy = new Map<string, string | null>();
-    funding.forEach(f => { const cur = fundBy.get(f.client_id); if (!fundBy.has(f.client_id) || (f.date && (!cur || f.date < cur))) fundBy.set(f.client_id, f.date); });
-    const stageBy = new Map<string, Stage>();
-    books.forEach(b => stageBy.set(`${b.client_id}|${b.offer}`, b.stage));
+  // The wording for each text: what he saved, else his DraftKings text from the Home library, else nothing.
+  const texts = useMemo<Texts>(() => ({
+    ob_welcome: saved[TEXT_BY.ob_welcome.setting] || "",
+    ob_fanduel: saved[TEXT_BY.ob_fanduel.setting] || "",
+    pack_dk: saved[TEXT_BY.pack_dk.setting] || TEMPLATES.pack_dk?.text || "",
+    venmo: saved[TEXT_BY.venmo.setting] || "",
+  }), [saved]);
 
-    return clients.filter(c => c.status === "onboarding" || c.status === "active").map(c => {
+  const model = useMemo(() => {
+    const playsBy = new Map<string, CPlay[]>();
+    plays.forEach(p => { const a = playsBy.get(p.client_id) || []; a.push(p); playsBy.set(p.client_id, a); });
+    const marksBy = new Map<string, ObMark[]>();
+    marks.forEach(m => { const a = marksBy.get(m.client_id) || []; a.push(m); marksBy.set(m.client_id, a); });
+
+    // Live = a first FanDuel bet, or any logged play at all (a casino-only client is past onboarding too).
+    const firstBet = new Map<string, string>();
+    const live = new Set<string>();
+    clients.forEach(c => {
       const ps = playsBy.get(c.id) || [];
-      const cad = cadenceFor(ps, t);
-      const m = (s: Step) => markBy.get(`${c.id}|${s}`) || null;
-      const linksSent = ["fd-sb", "dk-sb"].every(k => STAGE_RANK[stageBy.get(`${c.id}|${k}`) || "not_started"] >= 1);
-      // Already funded or playing: the call, form, Venmo and links steps are behind them.
-      const pastIntake = fundBy.has(c.id) || ps.some(p => p.status !== "sent");
-      const step = (s: Step, fromData: boolean): StepState => {
-        const mark = m(s);
-        return { done: !!mark || fromData || pastIntake, date: mark, auto: !mark && (fromData || pastIntake) };
-      };
-      const steps: Record<Step, StepState> = {
-        call: step("call", false),
-        form: step("form", !!c.email),
-        venmo: step("venmo", false),
-        links: step("links", linksSent),
-        funded: { done: !!m("funded") || fundBy.has(c.id), date: fundBy.get(c.id) || m("funded"), auto: !m("funded") && fundBy.has(c.id) },
-        bet: { done: !!cad.startedOn, date: cad.startedOn, auto: true },
-      };
-      const others = Array.from(new Set(ps.filter(p => p.status !== "sent").flatMap(p => offerBooksOf(p)))).filter(b => b !== "FanDuel");
-      return { c, steps, current: STEPS.find(s => !steps[s.key].done)?.key || null, formSent: formSent.get(c.id) || null, others, live: !!cad.startedOn || ps.some(p => p.status !== "sent"), startedOn: cad.startedOn };
+      const cad = cadenceFor(ps.map(toCadencePlay), t);
+      const logged = ps.filter(p => p.status !== "sent");
+      if (cad.startedOn || logged.length) {
+        live.add(c.id);
+        const first = cad.startedOn || logged.map(p => p.placed_on).filter(Boolean).sort()[0] || null;
+        if (first) firstBet.set(c.id, first);
+      }
     });
-  }, [clients, plays, marks, funding, books, formSent, t]);
 
-  const pending = leads.filter(l => !l.live).sort((a, b) => {
-    const call = (l: Lead) => (l.c.call_at && localDay(l.c.call_at) <= t && !l.steps.call.done ? 0 : 1);
-    const idx = (l: Lead) => STEPS.findIndex(s => s.key === l.current);
-    return call(a) - call(b) || idx(b) - idx(a) || a.c.name.localeCompare(b.c.name);
-  });
-  const wentLive = leads.filter(l => l.live && l.startedOn && dayOn(l.startedOn, t) <= 7).sort((a, b) => (b.startedOn || "").localeCompare(a.startedOn || ""));
-  const schedule = pending.filter(l => l.c.call_at && !l.steps.call.done).sort((a, b) => (a.c.call_at || "").localeCompare(b.c.call_at || ""));
-  const followUps = pending.filter(l => l.formSent && !l.steps.form.done && l.formSent < t);
+    const rows: Row[] = clients
+      .filter(c => (c.status === "active" || c.status === "onboarding") && !live.has(c.id))
+      .map(c => {
+        const ms = marksBy.get(c.id) || [];
+        const venmoOn = ms.reduce<string | null>((m, x) => (x.kind === OB_KIND.venmo && (!m || x.due_on > m) ? x.due_on : m), null);
+        return { c, st: obState(ms, c.created_at ? localDay(c.created_at) : null, t), venmoOn };
+      });
+    const byWait = (a: Row, b: Row) => b.st.days - a.st.days || b.st.stage - a.st.stage || a.c.name.localeCompare(b.c.name);
+    const you = rows.filter(r => r.st.whose === "you").sort(byWait);
+    const them = rows.filter(r => r.st.whose === "them").sort(byWait);
 
-  // A lead whose first FanDuel bet is logged is live: make sure Today sees them as active.
-  const promoted = useRef(new Set<string>());
-  useEffect(() => {
-    const promote = leads.filter(l => l.live && l.c.status === "onboarding" && !promoted.current.has(l.c.id)).map(l => l.c.id);
-    if (!promote.length) return;
-    promote.forEach(id => promoted.current.add(id));
-    (async () => { const db = await getDb(); await db.from("clients").update({ status: "active" }).in("id", promote); })().catch(() => {});
-  }, [leads]);
+    const inRows = new Set(rows.map(r => r.c.id));
+    const refs = groupReferrers(clients.map(c => ({ id: c.id, name: c.name, referred_by: c.referred_by, inOnboarding: inRows.has(c.id), live: live.has(c.id) })));
+    const wentLive = clients.filter(c => { const f = firstBet.get(c.id); return !!f && f <= t && daysFrom(f, t) <= 29; }).length;
+    const suggestions = Array.from(new Set([...refs.map(r => r.name), ...clients.map(c => c.name)])).sort((a, b) => a.localeCompare(b));
+    return { rows, you, them, refs, wentLive, suggestions };
+  }, [clients, plays, marks, t]);
 
-  const saveStep = async (clientId: string, step: Step, done: boolean) => {
+  const fail = (e: any) => { setNote(`Couldn't save that: ${e?.message || "database error"}`); load(); };
+
+  const tick = (clientId: string, kind: string) => {
     setNote(null);
-    setMarks(ms => done ? [...ms.filter(m => !(m.client_id === clientId && m.step === step)), { client_id: clientId, step, done_on: t }] : ms.filter(m => !(m.client_id === clientId && m.step === step)));
-    try {
-      const db = await getDb();
-      const { error } = done
-        ? await db.from("lead_steps").upsert({ client_id: clientId, step, done_on: t }, { onConflict: "client_id,step" })
-        : await db.from("lead_steps").delete().eq("client_id", clientId).eq("step", step);
-      if (error) throw error;
-    } catch (e: any) { setNote(`Couldn't save that: ${e?.message || "database error"}`); load(); }
-  };
-
-  // The same person entered twice: identical names, or a first-name-only record next to a full name.
-  const dupes = useMemo(() => {
-    const norm = (n: string) => n.trim().toLowerCase().replace(/\s+/g, " ");
-    const cs = clients.filter(c => norm(c.name) && !/^(test|one-timers)$/i.test(c.name.trim()));
-    const out: { a: LeadClient; b: LeadClient; why: string }[] = [];
-    for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
-      const A = norm(cs[i].name), B = norm(cs[j].name);
-      const [fa, ...ra] = A.split(" "), [fb, ...rb] = B.split(" ");
-      if (A === B) out.push({ a: cs[i], b: cs[j], why: "Same name" });
-      else if (fa === fb && (!ra.length || !rb.length) && (!cs[i].state || !cs[j].state || cs[i].state === cs[j].state)) out.push({ a: cs[i], b: cs[j], why: "First name only on one" });
-    }
-    return out;
-  }, [clients]);
-
-  if (err) return <div className="banner" style={{ color: "var(--neg)" }}>{err}</div>;
-  if (!loaded) return <div style={{ color: "var(--muted)", padding: 24 }}>Loading…</div>;
-
-  return (
-    <div style={{ maxWidth: 1240, margin: "0 auto", display: "flex", flexDirection: "column", gap: 20 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 12, flexWrap: "wrap" }}>
-        <div>
-          <h1 className="page-title">Onboarding</h1>
-          <p className="page-sub">Everyone who isn't live yet. The day their first FanDuel bet is logged, they move to Today.</p>
-        </div>
-        <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-          <span className="task-sub" style={{ maxWidth: 300 }}>Or tell Claude in chat: "New client Jordan, Kayla referred her, meeting at 4"</span>
-          <button className="btn-primary" style={{ width: "auto", padding: "8px 16px" }} onClick={() => setAdding(a => !a)}>{adding ? "Close" : "Add lead"}</button>
-        </div>
-      </div>
-
-      {adding && <AddLead onDone={() => { setAdding(false); load(); }} />}
-      {dupes.length > 0 && (
-        <section className="card" style={{ borderColor: "color-mix(in srgb, var(--neg) 45%, var(--border))", display: "flex", flexDirection: "column", gap: 8 }}>
-          <div className="section-title">Possible duplicates · {dupes.length}</div>
-          <div className="task-sub">Open both and move anything onto the real one, then archive the extra. Nothing here changes on its own.</div>
-          {dupes.map(d => (
-            <div key={`${d.a.id}${d.b.id}`} style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "baseline", fontSize: 14 }}>
-              <Link href={`/clients/${d.a.id}`}>{d.a.name}</Link><span className="task-sub">({d.a.status || "—"})</span>
-              <span className="task-sub">and</span>
-              <Link href={`/clients/${d.b.id}`}>{d.b.name}</Link><span className="task-sub">({d.b.status || "—"})</span>
-              <span className="task-sub">· {d.why}</span>
-            </div>
-          ))}
-        </section>
-      )}
-      {note && <div className="banner" style={{ color: "var(--neg)" }}>{note}</div>}
-
-      <div className="onb-grid">
-        <aside className="onb-side">
-          <section className="card onb-panel">
-            <div className="section-title">Schedule</div>
-            {schedule.length === 0 && followUps.length === 0 && <div className="task-sub">No calls booked.</div>}
-            {schedule.map(l => (
-              <div key={l.c.id} className="onb-sched">
-                <span className="onb-sched-time">{callLabel(l.c.call_at!, t)}</span>
-                <span><b>Intro call</b> · <Link href={`/clients/${l.c.id}`}>{l.c.name}</Link>{l.c.referred_by ? <span className="task-sub"> · referred by {l.c.referred_by}</span> : null}</span>
-              </div>
-            ))}
-            {followUps.map(l => (
-              <div key={l.c.id} className="onb-sched">
-                <span className="onb-sched-time">Follow up</span>
-                <span><b>Form not in</b> · <Link href={`/clients/${l.c.id}`}>{l.c.name}</Link><span className="task-sub"> · sent {shortDate(l.formSent!)}</span></span>
-              </div>
-            ))}
-          </section>
-
-          <section className="card onb-panel">
-            <div className="section-title">Where leads come from</div>
-            <div className="onb-source"><span className="dot" /><span><b>Google Form:</b> answers land here on their own when the form is connected.</span></div>
-            <div className="onb-source"><span className="dot" /><span><b>Chat with Claude:</b> "we got another client coming, meeting at 4" adds the lead and the call.</span></div>
-            <div className="onb-source"><span className="dot" /><span><b>Add lead:</b> name, who referred them, and when you're meeting.</span></div>
-          </section>
-
-          <section className="card onb-panel">
-            <div className="section-title">Went live this week</div>
-            <div className="task-sub">First FanDuel bet logged, now on Today</div>
-            <div className="coming-names">
-              {wentLive.length === 0 && <span className="task-sub">No one yet.</span>}
-              {wentLive.map(l => <Link key={l.c.id} href={`/clients/${l.c.id}`} className="name-chip">{l.c.name}</Link>)}
-            </div>
-          </section>
-        </aside>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
-          <div className="onb-steps-head">
-            <span>Lead</span>
-            {STEPS.map(s => <span key={s.key}>{s.label}</span>)}
-            <span />
-          </div>
-          {pending.length === 0 && <div className="card" style={{ color: "var(--muted)", fontSize: 13, borderStyle: "dashed" }}>No leads right now. Add one, or tell Claude about the next client.</div>}
-          {pending.map(l => <LeadRow key={l.c.id} l={l} t={t} texts={texts} onStep={saveStep} onChanged={load} />)}
-
-          <Blueprint texts={texts} onSaved={v => setTexts(v)} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ─── One lead ─────────────────────────────────────────────────
-function LeadRow({ l, t, texts, onStep, onChanged }: {
-  l: Lead; t: string; texts: { form: string; venmo: string };
-  onStep: (clientId: string, step: Step, done: boolean) => void; onChanged: () => void;
-}) {
-  const { c } = l;
-  const first = firstName(c.name);
-  const [panel, setPanel] = useState<null | "time" | "fund" | "archive">(null);
-  const [when, setWhen] = useState(c.call_at ? new Date(new Date(c.call_at).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
-  const [amount, setAmount] = useState("2500");
-  const [err, setErr] = useState<string | null>(null);
-
-  const run = async (fn: (db: any) => Promise<any>) => {
-    setErr(null);
-    try { const db = await getDb(); const r = await fn(db); if (r?.error) throw r.error; setPanel(null); onChanged(); }
-    catch (e: any) { setErr(e?.message || "Could not save."); }
-  };
-  const saveTime = () => run(db => db.from("clients").update({ call_at: when ? new Date(when).toISOString() : null }).eq("id", c.id));
-  const saveFunding = () => {
-    const amt = Math.round((parseFloat(amount) || 0) * 100) / 100;
-    if (!amt) return;
-    return run(db => db.from("capital_movements").insert({ client_id: c.id, type: "sent_to_client", amount: amt, date: t, notes: "Funded from Onboarding" }));
-  };
-  const archive = () => run(db => db.from("clients").update({ status: "inactive" }).eq("id", c.id));
-  const recordFormSent = () => { (async () => { const db = await getDb(); await db.from("task_marks").upsert({ client_id: c.id, kind: "lead_form_sent", due_on: t, status: "texted", created_at: new Date().toISOString() }, { onConflict: "client_id,kind,due_on" }); })().catch(() => {}); };
-  const markLinksSent = () => {
-    onStep(c.id, "links", true);
+    const row: ObMark = { client_id: clientId, kind, due_on: t, status: statusFor(kind), created_at: new Date().toISOString() };
+    setMarks(ms => [...ms.filter(m => !(m.client_id === clientId && m.kind === kind && m.due_on === t)), row]);
     (async () => {
       const db = await getDb();
-      const { data } = await db.from("client_books").select("offer,stage").eq("client_id", c.id).in("offer", ["fd-sb", "dk-sb"]);
-      const have = new Map<string, string>((data || []).map((r: any) => [r.offer, r.stage]));
-      const rows = ["fd-sb", "dk-sb"].filter(k => !have.has(k) || have.get(k) === "not_started")
-        .map(k => ({ client_id: c.id, offer: k, stage: "sent", updated_at: new Date().toISOString() }));
-      if (rows.length) await db.from("client_books").upsert(rows, { onConflict: "client_id,offer" });
-    })().catch(() => {});
+      const { error } = await db.from("task_marks").upsert(row, { onConflict: "client_id,kind,due_on" });
+      if (error) throw error;
+    })().catch(fail);
   };
 
-  const linkText = buildSignupMessage(first, FD_DK, true, false);
-  const action = (() => {
-    switch (l.current) {
-      case "call": return <button className="btn-primary onb-act" onClick={() => onStep(c.id, "call", true)}>Mark called</button>;
-      case "form": return l.formSent
-        ? <button className="btn-primary onb-act" onClick={() => onStep(c.id, "form", true)}>Form is in</button>
-        : <a className="btn-primary onb-act" href={smsHref(c.phone, fill(texts.form, first))} onClick={recordFormSent}>Send form</a>;
-      case "venmo": return texts.venmo.trim()
-        ? <a className="btn-primary onb-act" href={smsHref(c.phone, fill(texts.venmo, first))} onClick={() => setTimeout(() => onStep(c.id, "venmo", true), 0)}>Send Venmo checklist</a>
-        : <a className="btn-ghost onb-act" href="#blueprint">Add the Venmo text</a>;
-      case "links": return <a className="btn-primary onb-act" href={smsHref(c.phone, linkText)} onClick={() => setTimeout(markLinksSent, 0)}>Send FD + DK links</a>;
-      case "funded": return <button className="btn-primary onb-act" onClick={() => setPanel(p => (p === "fund" ? null : "fund"))}>Log money sent</button>;
-      case "bet": return <Link className="btn-primary onb-act" href={`/tools?client=${c.id}`}>Find a game</Link>;
-      default: return null;
-    }
-  })();
-
-  const sub = (s: Step): string => {
-    const st = l.steps[s];
-    if (st.done) return st.date ? shortDate(st.date) : "Done";
-    if (s !== l.current) return "";
-    if (s === "call") return c.call_at ? callLabel(c.call_at, t) : "Not booked";
-    if (s === "form") return l.formSent ? `Sent ${shortDate(l.formSent)}` : "Not sent";
-    if (s === "bet") return "FanDuel min loss";
-    return "Not sent";
+  const undo = (clientId: string, kind: string) => {
+    setNote(null);
+    setMarks(ms => ms.filter(m => !(m.client_id === clientId && m.kind === kind)));
+    (async () => {
+      const db = await getDb();
+      const { error } = await db.from("task_marks").delete().eq("client_id", clientId).eq("kind", kind);
+      if (error) throw error;
+    })().catch(fail);
   };
-  const hint = l.others.length ? `Already playing ${l.others.map(b => (b === "theScore Bet" ? "theScore" : b)).join(", ")}, but no FanDuel bet yet.` : null;
+
+  const drop = (clientId: string) => {
+    setNote(null);
+    setClients(cs => cs.map(c => (c.id === clientId ? { ...c, status: "inactive" } : c)));
+    (async () => {
+      const db = await getDb();
+      const { error } = await db.from("clients").update({ status: "inactive" }).eq("id", clientId);
+      if (error) throw error;
+    })().catch(fail);
+  };
+
+  const saveText = async (key: TextKey, value: string) => {
+    const setting = TEXT_BY[key].setting;
+    const v = value.trim();
+    const db = await getDb();
+    const { error } = v
+      ? await db.from("app_settings").upsert({ key: setting, value: v }, { onConflict: "key" })
+      : await db.from("app_settings").delete().eq("key", setting);
+    if (error) throw error;
+    setSaved(prev => { const n = { ...prev }; if (v) n[setting] = v; else delete n[setting]; return n; });
+  };
+
+  if (err && !loaded) return <div className="hq"><div className="banner" style={{ color: "var(--neg)" }}>{err}</div></div>;
+  if (!loaded) return <div className="hq"><p className="hq-sub">Loading…</p></div>;
+
+  const { rows, you, them, refs, wentLive, suggestions } = model;
+  const longest = them.reduce((m, r) => Math.max(m, r.st.days), 0);
+  const late = them.filter(r => r.st.overdue).length;
+  const shownRefs = allRefs ? refs : refs.slice(0, 8);
+  const rowProps = { t, texts, onTick: tick, onUndo: undo, onDrop: drop, onEdit: setEditing };
 
   return (
-    <div className="onb-row">
-      <div className="onb-lead">
-        <Link href={`/clients/${c.id}`} style={{ fontWeight: 600 }}>{c.name}</Link>
-        <span className="task-sub">{[c.referred_by ? `Referred by ${c.referred_by}` : null, c.state].filter(Boolean).join(" · ") || (c.status === "onboarding" ? "New lead" : "Active, not started")}</span>
-      </div>
-      {STEPS.map((s, i) => {
-        const st = l.steps[s.key];
-        const cur = s.key === l.current;
-        const manual = MANUAL.includes(s.key) && !st.auto;
-        return (
-          <div key={s.key} className="onb-step">
-            <button className={`onb-dot${st.done ? " done" : cur ? " cur" : ""}`} disabled={!manual}
-              title={manual ? (st.done ? `Unmark ${s.label}` : `Mark ${s.label} done`) : st.auto && st.done ? `${s.label}: from your data` : s.label}
-              onClick={() => manual && onStep(c.id, s.key, !st.done)} aria-label={`${s.label}${st.done ? " done" : ""}`}>
-              {st.done ? <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5.2 4.1 7.3 8 3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg> : cur ? i + 1 : ""}
-            </button>
-            <span className="onb-step-name">{s.label}</span>
-            <span className="onb-step-sub">{sub(s.key)}</span>
+    <div className="hq">
+      <header>
+        <div className="hq-eyebrow">Onboarding</div>
+        <h1 className="hq-title">{rows.length ? `${plural(rows.length, "person", "people")} in onboarding` : "Nobody in onboarding right now"}</h1>
+        <p className="hq-sub">
+          {rows.length
+            ? <>{you.length ? `${plural(you.length, "is", "are")} waiting on you` : "Nothing is waiting on you"}{them.length ? ` · ${them.length} waiting on them` : ""}{late ? <span className="hq-alert"> · {late} quiet for {WAIT_WARN_DAYS}+ days</span> : null}</>
+            : "Add a referral and they land here with their next step. A first FanDuel bet moves them to Home."}
+        </p>
+      </header>
+
+      {err && <div className="banner" style={{ color: "var(--neg)" }}>{err}</div>}
+      {note && <div className="banner" style={{ color: "var(--neg)" }}>{note}</div>}
+
+      <AddReferral clients={clients} suggestions={suggestions} onAdded={load} />
+
+      <section className="hq-tiles" aria-label="Onboarding at a glance">
+        <div className="hq-tile">
+          <div className="hq-tile-label">In onboarding</div>
+          <div className="hq-tile-value">{rows.length}</div>
+          <div className="hq-tile-sub">Added, no first bet yet</div>
+        </div>
+        <div className="hq-tile">
+          <div className="hq-tile-label">Your move</div>
+          <div className="hq-tile-value">{you.length}</div>
+          <div className="hq-tile-sub">{you.length ? "A text or a bet to place" : "Nothing to send"}</div>
+        </div>
+        <div className="hq-tile">
+          <div className="hq-tile-label">Waiting on them</div>
+          <div className="hq-tile-value">{them.length}</div>
+          <div className="hq-tile-sub">{them.length ? (longest ? `Longest: ${plural(longest, "day", "days")}` : "All texted today") : "Nobody owes you a reply"}</div>
+        </div>
+        <div className="hq-tile">
+          <div className="hq-tile-label">Went live · 30 days</div>
+          <div className="hq-tile-value">{wentLive}</div>
+          <div className="hq-tile-sub">First bet logged</div>
+        </div>
+      </section>
+
+      {rows.length === 0 ? (
+        <section className="ob2-empty" aria-label="How onboarding runs">
+          <div>
+            <div className="ob2-empty-t">The pipeline is clear</div>
+            <p className="hq-sub">Every new referral moves through these six steps. Each person shows one button: the next thing to do.</p>
           </div>
-        );
-      })}
-      <div className="onb-actions">
-        {action}
-        <div style={{ display: "flex", gap: 2, justifyContent: "flex-end" }}>
-          {l.current === "call" && <button className="mini" onClick={() => setPanel(p => (p === "time" ? null : "time"))}>{c.call_at ? "Change time" : "Set time"}</button>}
-          {l.current === "form" && l.formSent && <a className="mini" href={smsHref(c.phone, fill(texts.form, first))} onClick={recordFormSent}>Resend</a>}
-          {c.status === "onboarding" && <button className="mini" onClick={() => setPanel(p => (p === "archive" ? null : "archive"))}>Archive</button>}
-        </div>
+          <Track done={[false, false, false, false, false, false]} stage={-2} />
+        </section>
+      ) : (
+        <>
+          <section>
+            <div className="hq-h">
+              <h2>Your move · {you.length}</h2>
+              <span className="hq-h-note">Longest wait first</span>
+            </div>
+            {you.length
+              ? <ul className="hq-list">{you.map(r => <PersonRow key={r.c.id} row={r} {...rowProps} />)}</ul>
+              : <p className="hq-sub">Nothing to send. Everyone has heard from you.</p>}
+          </section>
+          <section>
+            <div className="hq-h">
+              <h2>Waiting on them · {them.length}</h2>
+              <span className="hq-h-note">{WAIT_WARN_DAYS}+ days shows in amber</span>
+            </div>
+            {them.length
+              ? <ul className="hq-list">{them.map(r => <PersonRow key={r.c.id} row={r} {...rowProps} />)}</ul>
+              : <p className="hq-sub">Nobody owes you a reply.</p>}
+          </section>
+        </>
+      )}
+
+      <div className="ob2-cols">
+        <section className="hq-card">
+          <h3>Your onboarding texts</h3>
+          <p className="hq-readout">Saved once, used on every button above. Only your own wording is ever sent.</p>
+          <div className="ob2-texts">
+            {TEXTS.map(x => {
+              const body = texts[x.key];
+              return (
+                <div key={x.key} className="ob2-text">
+                  <div className="ob2-text-main">
+                    <div className="ob2-text-t">{x.title}</div>
+                    <div className={`ob2-text-p${body ? "" : " none"}`}>{body || `Not added yet. ${x.when}`}</div>
+                  </div>
+                  <button type="button" className="hq-chip todo" onClick={() => setEditing(x.key)}>{body ? "Edit" : "Add"}</button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="hq-card">
+          <h3>Referrals</h3>
+          <p className="hq-readout">{refs.length ? `${plural(refs.length, "person has", "people have")} sent you someone` : "Nobody has a referrer saved yet"}</p>
+          {refs.length > 0 && (
+            <div className="ob2-refs">
+              <div className="ob2-ref-head"><span>Referred by</span><span>Sent</span><span>Here</span><span>Live</span></div>
+              {shownRefs.map(g => <RefRow key={g.name} g={g} />)}
+              {refs.length > 8 && (
+                <button type="button" className="hq-linkbtn ob2-more" onClick={() => setAllRefs(a => !a)}>{allRefs ? "Show fewer" : `Show all ${refs.length}`}</button>
+              )}
+            </div>
+          )}
+        </section>
       </div>
-      {(panel || hint || err) && (
-        <div className="onb-extra">
-          {panel === "time" && (
-            <>
-              <input className="input" type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} style={{ width: 220 }} aria-label="Intro call time" />
-              <button className="btn-primary" style={{ width: "auto", padding: "7px 14px" }} onClick={saveTime}>Save</button>
-              <button className="btn-ghost" onClick={() => setPanel(null)}>Cancel</button>
-            </>
-          )}
-          {panel === "fund" && (
-            <>
-              <span className="task-sub">Sent to {first}</span>
-              <input className="input num" value={amount} onChange={e => setAmount(e.target.value)} inputMode="decimal" style={{ width: 120 }} aria-label="Amount sent" />
-              <button className="btn-primary" style={{ width: "auto", padding: "7px 14px" }} onClick={saveFunding}>Save</button>
-              <button className="btn-ghost" onClick={() => setPanel(null)}>Cancel</button>
-              <span className="task-sub">Goes on {first}'s loan.</span>
-            </>
-          )}
-          {panel === "archive" && (
-            <>
-              <span className="task-sub">Not moving forward with {first}? This marks them inactive (you can switch it back on their page).</span>
-              <button className="btn-ghost btn-danger" onClick={archive}>Archive</button>
-              <button className="btn-ghost" onClick={() => setPanel(null)}>Cancel</button>
-            </>
-          )}
-          {!panel && hint && <span className="onb-hint">{hint}</span>}
-          {err && <span style={{ color: "var(--neg)", fontSize: 12 }}>{err}</span>}
-        </div>
+
+      {editing && (
+        <TextEditor
+          meta={TEXT_BY[editing]} value={texts[editing]}
+          isDefault={editing === "pack_dk" && !saved[TEXT_BY.pack_dk.setting]}
+          onSave={v => saveText(editing, v)} onClose={() => setEditing(null)}
+        />
       )}
     </div>
   );
 }
 
-// ─── Add a lead ───────────────────────────────────────────────
-function AddLead({ onDone }: { onDone: () => void }) {
-  const [f, setF] = useState({ name: "", referred_by: "", state: "", phone: "", call_at: "" });
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const set = (k: keyof typeof f) => (e: any) => setF(p => ({ ...p, [k]: e.target.value }));
-  const save = async () => {
-    if (!f.name.trim()) { setErr("Add a name."); return; }
-    setBusy(true); setErr(null);
-    try {
-      const db = await getDb();
-      const { error } = await db.from("clients").insert({
-        name: f.name.trim(), referred_by: f.referred_by.trim() || null, state: f.state.trim().toUpperCase() || null,
-        phone: f.phone.trim() || null, status: "onboarding", call_at: f.call_at ? new Date(f.call_at).toISOString() : null,
-      });
-      if (error) throw error;
-      onDone();
-    } catch (e: any) { setErr(e?.message || "Could not save."); setBusy(false); }
-  };
+// ── The six steps as a strip: filled = done, outlined = next ──
+function Track({ done, stage }: { done: boolean[]; stage: number }) {
   return (
-    <div className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="form-grid">
-        <div><span className="label">Name</span><input className="input" value={f.name} onChange={set("name")} autoFocus /></div>
-        <div><span className="label">Referred by</span><input className="input" value={f.referred_by} onChange={set("referred_by")} /></div>
-        <div><span className="label">State</span><input className="input" value={f.state} onChange={set("state")} maxLength={2} placeholder="VA" /></div>
-        <div><span className="label">Phone</span><input className="input" value={f.phone} onChange={set("phone")} inputMode="tel" /></div>
-        <div><span className="label">Intro call</span><input className="input" type="datetime-local" value={f.call_at} onChange={set("call_at")} /></div>
-      </div>
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-        <button className="btn-primary" style={{ width: "auto" }} onClick={save} disabled={busy}>{busy ? "Saving…" : "Save lead"}</button>
-        {err && <span style={{ color: "var(--neg)", fontSize: 12 }}>{err}</span>}
-      </div>
+    <div className="ob2-trackwrap">
+      <ol className="ob2-track" aria-label={stage >= 0 ? `Step ${stage + 1} of ${OB_STAGES.length}: ${OB_STAGES[stage]}` : "The six onboarding steps"}>
+        {OB_SHORT.map((s, i) => (
+          <li key={s} className={`ob2-seg${done[i] ? " done" : ""}${i === stage + 1 ? " next" : ""}`}>
+            <span className="ob2-bar" />
+            <span className="ob2-seg-label">{s}</span>
+          </li>
+        ))}
+      </ol>
+      {stage >= 0 && <div className="ob2-cap">Step {stage + 1} of {OB_STAGES.length} · next: {OB_STAGES[stage + 1]}</div>}
     </div>
   );
 }
 
-// ─── Blueprint: the same texts for every new client ───────────
-function Blueprint({ texts, onSaved }: { texts: { form: string; venmo: string }; onSaved: (v: { form: string; venmo: string }) => void }) {
-  const [edit, setEdit] = useState<null | "form" | "venmo">(null);
-  const [draft, setDraft] = useState("");
-  const [err, setErr] = useState<string | null>(null);
-  const save = async () => {
-    if (!edit) return;
-    setErr(null);
+// ── One person: where they are, and the one button that moves them on ──
+function PersonRow({ row, t, texts, onTick, onUndo, onDrop, onEdit }: {
+  row: Row; t: string; texts: Texts;
+  onTick: (clientId: string, kind: string) => void; onUndo: (clientId: string, kind: string) => void;
+  onDrop: (clientId: string) => void; onEdit: (key: TextKey) => void;
+}) {
+  const { c, st, venmoOn } = row;
+  const [sure, setSure] = useState(false);
+  const first = c.name.trim().split(/\s+/)[0];
+
+  // A text button: opens Messages with his saved wording and ticks the step. No wording saved yet = a button to add it.
+  const send = (key: TextKey, kind: string, label: string, cls: string) => (
+    texts[key].trim()
+      ? <a className={cls} href={smsHref(c.phone, fillFirst(texts[key], c.name))} onClick={() => onTick(c.id, kind)}>{label}</a>
+      : <button type="button" className={cls} onClick={() => onEdit(key)}>{TEXT_BY[key].add}</button>
+  );
+  const tickBtn = (kind: string, label: string, cls: string) => <button type="button" className={cls} onClick={() => onTick(c.id, kind)}>{label}</button>;
+  const button = (action: ObAction, label: string, cls: string) => {
+    switch (action) {
+      case "send_welcome": return send("ob_welcome", OB_KIND.welcome, label, cls);
+      case "mark_replied": return tickBtn(OB_KIND.replied, label, cls);
+      case "send_fanduel": return send("ob_fanduel", OB_KIND.fdSent, label, cls);
+      case "fanduel_done": return tickBtn(OB_KIND.fd, label, cls);
+      case "send_draftkings": return send("pack_dk", OB_KIND.dkSent, label, cls);
+      case "draftkings_done": return tickBtn(OB_KIND.dk, label, cls);
+      default: return <Link className={cls} href={`/clients/${c.id}`}>{label}</Link>;
+    }
+  };
+  // Solid when it is his move, soft when he is waiting on them.
+  const mainCls = st.whose === "you" ? "hq-chip due timed" : "hq-chip due";
+  const meta = [
+    c.referred_by ? `Referred by ${c.referred_by}` : null,
+    c.state,
+    venmoOn ? `Venmo check sent ${venmoOn === t ? "today" : shortDay(venmoOn)}` : null,
+  ].filter(Boolean).join(" · ");
+
+  return (
+    <li className="hq-row ob2-person">
+      <div className="hq-row-main">
+        <Link href={`/clients/${c.id}`} className="hq-name">{c.name}</Link>
+        <div className="hq-meta">{meta || "New referral"}{!c.phone && <span className="hq-alert"> · no number saved</span>}</div>
+        <div className={st.overdue ? "hq-warn" : "hq-next"}>{st.line}</div>
+      </div>
+
+      <Track done={st.done} stage={st.stage} />
+
+      <div className="ob2-acts">
+        <div className="ob2-btns">
+          {button(st.action, st.button, mainCls)}
+          {st.alt && button(st.alt.action, st.alt.button, "hq-chip todo")}
+        </div>
+        <div className="ob2-links">
+          {sure ? (
+            <>
+              <span className="hq-meta">Not going ahead with {first}?</span>
+              <button type="button" className="hq-linkbtn ob2-yes" onClick={() => onDrop(c.id)}>Yes, archive</button>
+              <button type="button" className="hq-linkbtn" onClick={() => setSure(false)}>No</button>
+            </>
+          ) : (
+            <>
+              {c.phone
+                ? <a className="hq-linkbtn" href={smsHref(c.phone, "")}>Text</a>
+                : <Link className="hq-linkbtn" href={`/clients/${c.id}`}>Add number</Link>}
+              {texts.venmo.trim() && <a className="hq-linkbtn" href={smsHref(c.phone, fillFirst(texts.venmo, c.name))} onClick={() => onTick(c.id, OB_KIND.venmo)}>Venmo check</a>}
+              {st.lastKind && <button type="button" className="hq-linkbtn" title={`Undo: ${OB_KIND_LABEL[st.lastKind]}`} onClick={() => onUndo(c.id, st.lastKind!)}>Undo</button>}
+              <button type="button" className="hq-linkbtn" onClick={() => setSure(true)}>Not going ahead</button>
+            </>
+          )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+// ── Add a referral: one line, always there ──
+function AddReferral({ clients, suggestions, onAdded }: { clients: Person[]; suggestions: string[]; onAdded: () => void }) {
+  const blank = { name: "", phone: "", state: "", referred_by: "" };
+  const [f, setF] = useState(blank);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const set = (k: keyof typeof blank) => (e: { target: { value: string } }) => { setF(p => ({ ...p, [k]: e.target.value })); setMsg(null); };
+
+  const save = async (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    if (busy) return;
+    const check = checkReferral(f, clients.map(c => ({ name: c.name, status: c.status })));
+    const row = check.row;
+    if (!row) { setMsg({ ok: false, text: check.error || "Check the details and try again." }); return; }
+    setBusy(true);
     try {
       const db = await getDb();
-      const { error } = await db.from("app_settings").upsert({ key: `blueprint_${edit}`, value: draft.trim() }, { onConflict: "key" });
+      const { error } = await db.from("clients").insert(row);
       if (error) throw error;
-      onSaved({ ...texts, [edit]: draft.trim() || (edit === "form" ? DEFAULT_FORM_TEXT : "") });
-      setEdit(null);
-    } catch (e: any) { setErr(e?.message || "Could not save."); }
+      setF(blank);
+      setMsg({ ok: true, text: `${row.name} added. Their first step is below.` });
+      onAdded();
+    } catch (e2: any) { setMsg({ ok: false, text: e2?.message || "Could not save." }); }
+    setBusy(false);
   };
-  const card = (n: number, title: string, body: React.ReactNode, key?: "form" | "venmo") => (
-    <div className="onb-bp">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-        <span className="section-title">{n} · {title}</span>
-        {key && edit !== key && <button className="mini" onClick={() => { setEdit(key); setDraft(texts[key]); }}>Edit</button>}
-      </div>
-      {key && edit === key ? (
-        <>
-          <textarea className="input" rows={6} value={draft} onChange={e => setDraft(e.target.value)} style={{ fontSize: 12, lineHeight: 1.5 }} />
-          <div className="task-sub">{"{first}"} becomes their first name{key === "form" ? ", {form} the form link" : ""}.</div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button className="btn-primary" style={{ width: "auto", padding: "6px 12px" }} onClick={save}>Save</button>
-            <button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button>
-          </div>
-          {err && <span style={{ color: "var(--neg)", fontSize: 12 }}>{err}</span>}
-        </>
-      ) : body}
+
+  return (
+    <section className="hq-card" aria-label="Add a referral">
+      <h3>Add a referral</h3>
+      <form className="ob2-add" onSubmit={save}>
+        <label className="ob2-field ob2-wide"><span>Name</span><input className="input" value={f.name} onChange={set("name")} placeholder="First and last" autoComplete="off" /></label>
+        <label className="ob2-field"><span>Phone</span><input className="input" value={f.phone} onChange={set("phone")} inputMode="tel" placeholder="Optional" autoComplete="off" /></label>
+        <label className="ob2-field"><span>State</span><input className="input" value={f.state} onChange={set("state")} maxLength={2} placeholder="VA" autoComplete="off" /></label>
+        <label className="ob2-field ob2-wide"><span>Referred by</span><input className="input" value={f.referred_by} onChange={set("referred_by")} list="ob2-ref-list" placeholder="Who sent them" autoComplete="off" /></label>
+        <button type="submit" className="hq-chip due timed ob2-go" disabled={busy}>{busy ? "Adding…" : "Add"}</button>
+        <datalist id="ob2-ref-list">{suggestions.map(s => <option key={s} value={s} />)}</datalist>
+        {msg && <div className={`ob2-msg ${msg.ok ? "ok" : "bad"}`} role="status">{msg.text}</div>}
+      </form>
+    </section>
+  );
+}
+
+function RefRow({ g }: { g: RefGroup }) {
+  const cell = (k: number) => <b className={k ? "" : "zero"}>{k}</b>;
+  return (
+    <div className="ob2-ref" title={g.people.map(p => p.name).join(", ")}>
+      <span className="ob2-ref-name">{g.name}</span>
+      {cell(g.sent)}{cell(g.onboarding)}{cell(g.live)}
     </div>
   );
+}
+
+// ── Paste or change the wording of one text ──
+function TextEditor({ meta, value, isDefault, onSave, onClose }: {
+  meta: (typeof TEXTS)[number]; value: string; isDefault: boolean; onSave: (v: string) => Promise<void>; onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+  }, [onClose]);
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try { await onSave(draft); onClose(); }
+    catch (e: any) { setErr(e?.message || "Could not save."); setBusy(false); }
+  };
   return (
-    <section id="blueprint" className="card" style={{ display: "flex", flexDirection: "column", gap: 12, scrollMarginTop: 70 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-        <div className="section-title" style={{ fontSize: 15 }}>Blueprint</div>
-        <span className="task-sub">The same steps and texts for every new client. Edit once, used everywhere.</span>
+    <div className="hq-scrim" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="hq-sheet" role="dialog" aria-modal="true" aria-label={meta.title}>
+        <div className="hq-sheet-head">
+          <h2 className="hq-sheet-title">{meta.title}</h2>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><Close /></button>
+        </div>
+        <p className="hq-why">
+          {meta.when} Paste it exactly the way you send it.
+          {isDefault ? " This is your DraftKings signup text from the Home library; changing it here changes it there too." : ""}
+        </p>
+        <div>
+          <label className="hq-tile-label" htmlFor="ob2-edit">Wording · {"{first}"} fills in their first name if you use it</label>
+          <textarea id="ob2-edit" className="hq-textarea" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Paste your text here" autoFocus />
+        </div>
+        {err && <div className="hq-warn">{err}</div>}
+        <button type="button" className="hq-cta ob2-save" onClick={save} disabled={busy}>{busy ? "Saving…" : draft.trim() ? "Save text" : "Save as empty"}</button>
       </div>
-      <div className="onb-bp-grid">
-        {card(1, "Google Form", <div className="onb-bp-text">{texts.form}</div>, "form")}
-        {card(2, "Venmo checklist", texts.venmo
-          ? <div className="onb-bp-text">{texts.venmo}</div>
-          : <div className="onb-bp-text" style={{ color: "var(--warn)" }}>Paste your Venmo checklist text here. It confirms how money goes back and forth before you send any.</div>, "venmo")}
-        {card(3, "FanDuel + DraftKings", <div className="onb-bp-text">The FanDuel and DraftKings signup texts with the before-you-start rules, sent together. Same wording as each client's Onboarding tab.</div>)}
-        {card(4, "Fund and first bet", <div className="onb-bp-text">Send about $2,500, then the FanDuel min loss with a DraftKings hedge. Logging it moves them to Today.</div>)}
-      </div>
-    </section>
+    </div>
   );
 }

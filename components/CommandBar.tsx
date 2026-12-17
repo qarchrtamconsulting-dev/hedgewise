@@ -11,10 +11,12 @@ const PAGES: { label: string; href: string; words: string }[] = [
   { label: "Home", href: "/", words: "home today next texts groups dashboard" },
   { label: "Board", href: "/board", words: "board clients due books" },
   { label: "Find a game", href: "/tools", words: "find tools games odds" },
-  { label: "Money", href: "/money", words: "money collect owed payments referrals" },
+  { label: "Money", href: "/money", words: "money owed out loans payments" },
+  { label: "Analytics", href: "/analytics", words: "analytics numbers charts value profit" },
+  { label: "Links", href: "/links", words: "links saved texts templates signup" },
   { label: "Clients", href: "/clients", words: "clients roster" },
   { label: "Today checklist", href: "/today", words: "today checklist tasks" },
-  { label: "Onboarding", href: "/onboarding", words: "onboarding leads new" },
+  { label: "Onboarding", href: "/onboarding", words: "onboarding leads new referrals" },
   { label: "Playbook", href: "/playbook", words: "playbook process" },
   { label: "Import data", href: "/import", words: "import upload" },
 ];
@@ -95,15 +97,15 @@ export default function CommandBar() {
 
   return (
     <>
-      <button className="search-btn" onClick={() => setOpen(true)} aria-label="Search clients, presets and pages">
+      <button className="search-btn" onClick={() => setOpen(true)} aria-label="Find a client or a page">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-        <span className="search-label">Search</span>
+        <span className="search-label">Find a client</span>
         <span className="search-kbd">⌘K</span>
       </button>
       {open && (
         <div className="cmd-back" onMouseDown={e => { if (e.target === e.currentTarget) setOpen(false); }}>
           <div className="cmd" role="dialog" aria-modal="true" aria-label="Search">
-            <input ref={input} className="cmd-input" value={q} placeholder="Client name, “fd 500 fb”, or a page…"
+            <input ref={input} className="cmd-input" value={q} placeholder="Type a client's name, or a page…"
               aria-label="Search" autoComplete="off" autoCorrect="off" spellCheck={false}
               onChange={e => setQ(e.target.value)}
               onKeyDown={e => {
