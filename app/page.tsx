@@ -248,9 +248,9 @@ export default function Home() {
           <div className="hq-tile-sub">{rows.reduce((s, r) => s + r.steps.filter(x => !x.timed && x.phase === "due").length, 0)} more open · {rows.reduce((s, r) => s + r.steps.filter(x => x.phase === "waiting").length, 0)} out, waiting</div>
         </div>
         <div className="hq-tile">
-          <div className="hq-tile-label">FanDuel deposit match</div>
+          <div className="hq-tile-label">FanDuel window</div>
           <div className="hq-tile-value">{stats.inWindow}</div>
-          <div className="hq-tile-sub">{stats.inWindow === 1 ? "client" : "clients"} in the window {winWord === "today" || winWord === "tomorrow" ? winWord : `on ${winWord}`}</div>
+          <div className="hq-tile-sub">{stats.inWindow === 1 ? "client" : "clients"} for {winWord}</div>
         </div>
         <div className="hq-tile">
           <div className="hq-tile-label">Value created · 30 days</div>
