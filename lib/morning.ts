@@ -1,6 +1,6 @@
 // The morning list: every live client in start order, with the stage they're in and the labels that say
 // what they need. Labels stack (a client can be on the FanDuel promotion list and have an open bet); each is a tab.
-import { money0 } from "@/lib/db";
+import { TEMPLATES, clientState, wrapText } from "@/lib/command";
 import { FD_ZERO_TEXT, PROMO_LAST_DAY, addDays, dayLabel, promoCheckText, weekdayName } from "@/lib/cadence";
 import { markKey } from "@/lib/ops";
 import type { OpsEntry, OpsMark } from "@/lib/ops";
@@ -50,7 +50,7 @@ export function labelName(k: LabelKey, today: string) {
     case "open": return "Open bet";
     case "thescore": return "Start theScore";
     case "soon": return "Starting soon";
-    case "collect": return "Collect";
+    case "collect": return "Day 30+";
     case "quiet": return "Gone quiet";
     case "nofd": return "No FanDuel";
   }
@@ -92,7 +92,7 @@ export function morningRows(entries: OpsEntry[], marks: Map<string, OpsMark>, to
         next = `${openPlays[0].promo || "Play"} open${openPlays.length > 1 ? ` · +${openPlays.length - 1} more` : ""}`;
       } else if (top === "thescore") next = "Start theScore";
       else if (top === "soon" && firstSoon) next = `First FanDuel promotion ${whenWord(firstSoon.date, today)}`;
-      else if (top === "collect") next = `Collect ${money0(e.owes)}`;
+      else if (top === "collect") next = "Day 30+ · wrap up when you're ready";
       else if (top === "quiet") { next = e.cad.lastPlay ? `No play since ${dayLabel(e.cad.lastPlay)}` : "No plays yet"; nextTone = "warn"; }
       else if (top === "nofd") next = "No FanDuel bet yet";
       else if (e.cad.nextPromoOn) next = `Next FanDuel promotion ${dayLabel(e.cad.nextPromoOn)}`;
@@ -125,7 +125,8 @@ export function textFor(r: MorningRow, k: LabelKey | undefined, today: string): 
       const o = offersFor(r.e.c.state).find(x => /thescore/i.test(x.book));
       return o ? buildSignupMessage(f, [o], false, false) : `Hey ${f}! Next app is theScore, I'll send the link`;
     }
-    case "collect": return `Hey ${f}! We're about wrapped up. Can you withdraw what's left on each app and Venmo me when it lands?`;
+    // Quinn's wrap-up: withdraw from the apps they've done, listed. No money ask in the text.
+    case "collect": return wrapText(TEMPLATES.wrap_all.text, clientState(r.e.raw as any, today).books);
     case "quiet": return `Hey ${f}, just checking in, you still good to keep going?`;
     case "nofd": return `Hey ${f}! Did FanDuel ever let you verify? That one gets everything started`;
     default: return `Hey ${f}!`;

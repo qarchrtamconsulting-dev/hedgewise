@@ -262,6 +262,12 @@ export const TEMPLATES: Record<string, Template> = Object.fromEntries([
     "Fanatics Casino: $1,000 Casino Lossback\n1.) Please click the link listed above and signup for fanatics casino\n2.) Please click “Up to $1,000 Back in Casino Credit” promotion\n\nhttps://apps.apple.com/us/app/fanatics-sports-casino/id1616738407", "/guides/fanatics-casino-offer.jpg"),
   T("pack_hr_casino", "Hard Rock Casino signup", "verbatim",
     "Hardrock Casino: $1000 Casino Bonus\n1.) Please download and signup for the Hardrock\n2.) Please have ID ready to Verify your account"),
+  // Quinn, Dec 16: "I asked him to withdraw all money from the apps. And then I list the apps that they've done.
+  // And then I casually asked them for a screenshot of their Venmo." Drafts in his style until he pastes his own.
+  T("wrap_all", "Wrap-up: withdraw from every app", "draft",
+    "Hi there! Can you please withdraw all money from the apps\n{APPS}"),
+  T("venmo_ask", "Venmo screenshot", "draft",
+    "Can you send me a screenshot of your Venmo when you get a chance?"),
   T("wd_fd_refund", "FanDuel withdraw and refund (wrap-up)", "verbatim",
     "Hi there! Can you please login to FanDuel and withdraw all money\n\n- Select the person icon in the top right\n- withdrawal\n- blue withdraw button\n- select 100%\n- confirm withdraw\n\n**select withdrawal again\n-click refund \n-we want account balance to be zero!"),
   T("wd_dk", "DraftKings withdrawal", "verbatim",
@@ -284,6 +290,9 @@ export const TEMPLATES: Record<string, Template> = Object.fromEntries([
 export const fillText = (text: string, windowOn: string, sentOn: string = windowOn) =>
   text.replace(/\{DAY\}/g, weekdayName(sentOn)).replace(/\{NEXT_DAY\}/g, shortDay(windowOn));
 /** Bracketed blanks like [AMOUNT] or [APP STORE LINK] that have to be filled before a text can go out. */
+/** The wrap-up text lists the apps this client has a bet on, one per line. */
+export const wrapText = (text: string, books: string[]) =>
+  text.replace(/\n?\{APPS\}/g, books.length ? "\n" + books.map(b => `- ${b}`).join("\n") : "");
 export const blanksIn = (text: string) => Array.from(new Set(text.match(/\[[A-Z][A-Z ]+\]/g) || []));
 
 /** One-tap groups: every client who is at this step right now, with the reason the step exists. */

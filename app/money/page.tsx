@@ -1,15 +1,13 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Client, ClientSummary, fetchAll, getDb, money, money0, shortDate, today } from "@/lib/db";
-import { PROMO_LAST_DAY, cadenceFor, toCadencePlay } from "@/lib/cadence";
+import { Client, ClientSummary, fetchAll, getDb, money0, shortDate, today } from "@/lib/db";
+import { cadenceFor, toCadencePlay } from "@/lib/cadence";
+import { TEMPLATES, clientState, wrapText } from "@/lib/command";
 import type { ClientCadence, PlayLike } from "@/lib/cadence";
-import type { Leg, Play } from "@/lib/db";
-import { needingResult } from "@/lib/grade-run";
-import { lastGames } from "@/lib/autograde";
 
 type CPlay = PlayLike & { client_id: string; legs?: { book: string | null; side: string; event_time: string | null }[] | null };
-interface Row { c: Client; s?: ClientSummary; cad: ClientCadence; owes: number; loan: number; yours: number; received: number; open: number; asked: string | null }
+interface Row { c: Client; s?: ClientSummary; cad: ClientCadence; books: string[]; owes: number; loan: number; yours: number; received: number; open: number; asked: string | null }
 
 const METHODS = ["Zelle", "Venmo", "PayPal", "Cash App", "Cash", "Bank transfer", "Other"];
 const smsHref = (phone: string | null | undefined, body: string) => {
@@ -18,29 +16,35 @@ const smsHref = (phone: string | null | undefined, body: string) => {
   return `sms:${digits}?&body=${encodeURIComponent(body)}`;
 };
 const n = (x: any) => Number(x) || 0;
-const first = (name: string) => name.split(" ")[0];
 const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? "" : "s"}`;
 
 export default function MoneyPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [sums, setSums] = useState<ClientSummary[]>([]);
   const [plays, setPlays] = useState<CPlay[]>([]);
-  const [openRows, setOpenRows] = useState<(Play & { legs: Leg[] })[]>([]);
   const [asked, setAsked] = useState<Map<string, string>>(new Map());
   const [err, setErr] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [sort, setSort] = useState<"amount" | "day">("amount");
+  const [texts, setTexts] = useState<Record<string, string>>({});
   const t = today();
 
   const load = useCallback(async () => {
     try {
       const db = await getDb();
-      const [cs, su, ps, op] = await Promise.all([
+      const [cs, su, ps] = await Promise.all([
         fetchAll<Client>((a, b) => db.from("clients").select("id,name,phone,email,state,split,status,referred_by,notes,approved_books").range(a, b)),
         fetchAll<ClientSummary>((a, b) => db.from("client_summary").select("*").range(a, b)),
         fetchAll<CPlay>((a, b) => db.from("plays").select("client_id,status,promo,book,placed_on,legs(book,side,event_time)").neq("status", "void").range(a, b)),
-        fetchAll<Play & { legs: Leg[] }>((a, b) => db.from("plays").select("*, legs(*)").eq("status", "open").range(a, b)),
       ]);
-      setClients(cs); setSums(su); setPlays(ps); setOpenRows(op);
+      setClients(cs); setSums(su); setPlays(ps);
+      // Wording Quinn has edited on Home wins over the built-in text.
+      try {
+        const { data } = await db.from("app_settings").select("key,value").like("key", "hq_tpl_%");
+        const ov: Record<string, string> = {};
+        (data || []).forEach((r: { key: string; value: string }) => { ov[r.key.replace(/^hq_tpl_/, "")] = r.value; });
+        setTexts(ov);
+      } catch { setTexts({}); }
       try {
         const ms = await fetchAll<{ client_id: string; due_on: string }>((a, b) => db.from("task_marks").select("client_id,due_on").eq("kind", "collect_request").range(a, b));
         const m = new Map<string, string>();
@@ -61,104 +65,90 @@ export default function MoneyPage() {
   const rows = useMemo<Row[]>(() => {
     const sumBy = new Map(sums.map(s => [s.client_id, s]));
     const byClient = new Map<string, ReturnType<typeof toCadencePlay>[]>();
-    plays.forEach(p => { const a = byClient.get(p.client_id) || []; a.push(toCadencePlay(p)); byClient.set(p.client_id, a); });
+    const rawBy = new Map<string, CPlay[]>();
+    plays.forEach(p => {
+      const a = byClient.get(p.client_id) || []; a.push(toCadencePlay(p)); byClient.set(p.client_id, a);
+      const b = rawBy.get(p.client_id) || []; b.push(p); rawBy.set(p.client_id, b);
+    });
     return clients.map(c => {
       const s = sumBy.get(c.id);
       const loan = n(s?.loan_outstanding), yours = n(s?.your_share), received = n(s?.received);
-      return { c, s, cad: cadenceFor(byClient.get(c.id) || [], t), owes: loan + yours - received, loan, yours, received, open: n(s?.open_plays), asked: asked.get(c.id) || null };
+      return { c, s, cad: cadenceFor(byClient.get(c.id) || [], t), books: clientState((rawBy.get(c.id) || []) as any, t).books, owes: loan + yours - received, loan, yours, received, open: n(s?.open_plays), asked: asked.get(c.id) || null };
     });
   }, [clients, sums, plays, asked, t]);
 
-  // Open plays whose game is over: they need a result before anything can be collected (same rule as Today).
-  const needsResult = useMemo(() => needingResult(openRows, lastGames()?.status, s => new Date(s).getTime()).length, [openRows]);
-
   // Money counts active clients; a closed client with a balance shows at the top of Clients → Archive.
+  // Nothing here says when to collect. Day 30 is not a cue to ask (Quinn, Dec 16): he decides.
   const owing = rows.filter(r => r.owes > 0.5 && r.c.status === "active");
-  const isReady = (r: Row) => r.cad.lane === "wrap" || r.cad.lane === "quiet" || (r.cad.day != null && r.cad.day >= PROMO_LAST_DAY);
-  const collect = owing.filter(isReady).sort((a, b) => b.owes - a.owes);
-  // Still being worked: closest to day 30 first.
-  const working = owing.filter(r => !isReady(r)).sort((a, b) => (b.cad.day ?? -1) - (a.cad.day ?? -1));
-  const openPlays = plays.filter(p => p.status === "open").length;
+  const list = owing.slice().sort((a, b) => sort === "amount" ? b.owes - a.owes : (b.cad.day ?? -1) - (a.cad.day ?? -1) || b.owes - a.owes);
 
   if (err) return <div className="banner" style={{ color: "var(--neg)" }}>{err}</div>;
   if (!loaded) return <div className="hq"><p className="hq-sub">Loading…</p></div>;
 
-  const sum = (rs: Row[]) => rs.reduce((s, r) => s + r.owes, 0);
+  const total = (f: (r: Row) => number) => owing.reduce((s, r) => s + f(r), 0);
+  const wrapTpl = texts.wrap_all ?? TEMPLATES.wrap_all.text;
+  const venmoTpl = texts.venmo_ask ?? TEMPLATES.venmo_ask.text;
 
   return (
     <div className="hq">
       <header>
         <div className="hq-eyebrow">Money</div>
-        <h1 className="hq-title">{collect.length ? `${plural(collect.length, "client")} to collect from` : "Nobody to collect from yet"}</h1>
-        <p className="hq-sub">
-          What a client owes = the loan you fronted + your share of the profit − what they've already sent.
-          Ready means day {PROMO_LAST_DAY} or later, or no play in 10+ days.
-        </p>
+        <h1 className="hq-title">{owing.length ? `Your money is out with ${plural(owing.length, "client")}` : "Nothing is out with clients"}</h1>
+        <p className="hq-sub">Out with a client = the loan you fronted + your share of the profit − what they've sent back.</p>
       </header>
 
       <section className="hq-tiles" aria-label="Money at a glance">
         <div className="hq-tile">
           <div className="hq-tile-label">Out with clients</div>
-          <div className="hq-tile-value">{money0(sum(owing))}</div>
+          <div className="hq-tile-value">{money0(total(r => r.owes))}</div>
           <div className="hq-tile-sub">{plural(owing.length, "active client")}</div>
         </div>
         <div className="hq-tile">
-          <div className="hq-tile-label">Ready to collect</div>
-          <div className="hq-tile-value">{money0(sum(collect))}</div>
-          <div className="hq-tile-sub">{plural(collect.length, "client")}</div>
+          <div className="hq-tile-label">Loans fronted</div>
+          <div className="hq-tile-value">{money0(total(r => r.loan))}</div>
+          <div className="hq-tile-sub">Still outstanding</div>
         </div>
         <div className="hq-tile">
-          <div className="hq-tile-label">Still in play</div>
-          <div className="hq-tile-value">{money0(sum(working))}</div>
-          <div className="hq-tile-sub">{plural(working.length, "client")} before day {PROMO_LAST_DAY}</div>
+          <div className="hq-tile-label">Your share so far</div>
+          <div className="hq-tile-value">{money0(total(r => r.yours))}</div>
+          <div className="hq-tile-sub">Of the profit on settled plays</div>
         </div>
         <div className="hq-tile">
-          <div className="hq-tile-label">Open bets</div>
-          <div className="hq-tile-value">{openPlays}</div>
-          <div className="hq-tile-sub">{needsResult ? `${needsResult} need${needsResult === 1 ? "s" : ""} a result` : "None waiting on a result"}</div>
+          <div className="hq-tile-label">Sent back</div>
+          <div className="hq-tile-value">{money0(total(r => r.received))}</div>
+          <div className="hq-tile-sub">Payments logged from these clients</div>
         </div>
       </section>
 
       <section>
         <div className="hq-h">
-          <h2>Ready to collect · biggest first</h2>
-          <span className="hq-h-note">Request opens a text with their numbers</span>
+          <h2>By client</h2>
+          <div className="hq-seg" role="group" aria-label="Sort clients">
+            <button type="button" className={sort === "amount" ? "on" : ""} aria-pressed={sort === "amount"} onClick={() => setSort("amount")}>Biggest first</button>
+            <button type="button" className={sort === "day" ? "on" : ""} aria-pressed={sort === "day"} onClick={() => setSort("day")}>Furthest along</button>
+          </div>
         </div>
-        {collect.length
-          ? <ul className="hq-list">{collect.map(r => <CollectRow key={r.c.id} r={r} t={t} ready onChanged={load} />)}</ul>
-          : <p className="hq-sub">No one is at day {PROMO_LAST_DAY} or quiet yet.</p>}
-      </section>
-
-      <section>
-        <div className="hq-h">
-          <h2>Still in play · closest to day {PROMO_LAST_DAY} first</h2>
-          <span className="hq-h-note">Not time to ask yet</span>
-        </div>
-        {working.length
-          ? <ul className="hq-list">{working.map(r => <CollectRow key={r.c.id} r={r} t={t} onChanged={load} />)}</ul>
-          : <p className="hq-sub">Everyone who owes is ready to collect.</p>}
+        {list.length
+          ? <ul className="hq-list">{list.map(r => <CollectRow key={r.c.id} r={r} t={t} wrapTpl={wrapTpl} venmoTpl={venmoTpl} onChanged={load} />)}</ul>
+          : <p className="hq-sub">No active client has a balance.</p>}
       </section>
     </div>
   );
 }
 
-function CollectRow({ r, t, ready, onChanged }: { r: Row; t: string; ready?: boolean; onChanged: () => void }) {
+function CollectRow({ r, t, wrapTpl, venmoTpl, onChanged }: { r: Row; t: string; wrapTpl: string; venmoTpl: string; onChanged: () => void }) {
   const [logging, setLogging] = useState(false);
   const [amount, setAmount] = useState(r.owes.toFixed(2));
   const [method, setMethod] = useState("Zelle");
   const [err, setErr] = useState<string | null>(null);
   const [askedOn, setAskedOn] = useState(r.asked);
-  const name = first(r.c.name);
-  const msg = [
-    `Hey ${name}, here's where we're at:`,
-    `${money(r.loan)} loan + ${money(r.yours)} profit share${r.received > 0.005 ? ` − ${money(r.received)} already sent` : ""} = ${money(r.owes)}.`,
-    "Send it over whenever you're ready. Thanks!",
-  ].join("\n");
+  // Quinn's wrap-up, his way: withdraw from the apps they've done (listed), then the Venmo screenshot. No sums in the text.
+  const withdrawMsg = wrapText(wrapTpl, r.books);
   const meta = [
     r.cad.day != null ? `Day ${r.cad.day}` : "Not started",
     r.cad.lane === "quiet" && r.cad.quietDays != null ? `quiet ${r.cad.quietDays} days` : null,
     r.open > 0 ? `${r.open} bet${r.open === 1 ? "" : "s"} still open` : null,
-    askedOn ? `asked ${askedOn === t ? "today" : shortDate(askedOn)}` : null,
+    askedOn ? `withdraw text sent ${askedOn === t ? "today" : shortDate(askedOn)}` : null,
   ].filter(Boolean).join(" · ");
 
   const markAsked = () => {
@@ -189,9 +179,12 @@ function CollectRow({ r, t, ready, onChanged }: { r: Row; t: string; ready?: boo
       <span className="mn-amt">{money0(r.owes)}</span>
       {!logging && (
         <div className="mn-act">
-          {r.c.phone
-            ? <a className={`hq-chip ${ready ? "due" : "todo"}`} href={smsHref(r.c.phone, msg)} onClick={markAsked}>{askedOn ? "Ask again" : "Request"}</a>
-            : <Link className="hq-chip todo" href={`/clients/${r.c.id}`}>Add number</Link>}
+          {r.c.phone ? (
+            <>
+              <a className="hq-chip todo" href={smsHref(r.c.phone, withdrawMsg)} onClick={markAsked}>Withdraw text</a>
+              <a className="hq-chip todo" href={smsHref(r.c.phone, venmoTpl)}>Venmo screenshot</a>
+            </>
+          ) : <Link className="hq-chip todo" href={`/clients/${r.c.id}`}>Add number</Link>}
           <button type="button" className="hq-chip todo" onClick={() => setLogging(true)}>Log payment</button>
         </div>
       )}
