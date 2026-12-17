@@ -1309,3 +1309,13 @@ body { padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px)); }
   .hq-ring-in b { font-size: 22px; }
   .hq-start { font-size: 14.5px; white-space: nowrap; }
 }
+
+/* ─── Sheet link status on Home ─── */
+.hq-sync { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; color: var(--muted); }
+.hq-sync i { width: 7px; height: 7px; border-radius: 999px; background: var(--border-strong); }
+.hq-sync.live { color: var(--pos); }
+.hq-sync.live i { background: var(--pos); box-shadow: 0 0 0 3px rgba(52, 195, 143, 0.18); }
+.hq-sync.warn { color: var(--warn); }
+.hq-sync.warn i { background: var(--warn); }
+.hq-justin { margin-top: 8px; font-size: 12.5px; color: var(--text-2); }
+@media (max-width: 720px) { .hq-sync { display: flex; margin: 4px 0 0; } }

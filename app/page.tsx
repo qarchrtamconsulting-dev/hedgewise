@@ -9,6 +9,7 @@ import {
 
 // ── Shapes ──
 interface Mark { client_id: string; kind: string; due_on: string; status: string; created_at: string }
+interface SyncRun { at: string; ok: boolean; applied: boolean; message: string | null; summary: { news?: { client: string; promo: string | null; what: string }[] } | null }
 interface PlayRow extends RawPlay { id: string; client_id: string }
 interface CalcRow { id: string; client_id: string; promo: string | null; placed_on: string | null; profit: number | null; client_share: number | null; status: string }
 
@@ -79,6 +80,8 @@ export default function Home() {
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [ready, setReady] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // The live link from the Google Sheet: the latest pushes it made, newest first (empty until the script is installed).
+  const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [show, setShow] = useState<"today" | "open" | "all" | null>(null);
   const [openGroup, setOpenGroup] = useState<StepId | null>(null);
   const [openClient, setOpenClient] = useState<string | null>(null);
@@ -105,6 +108,11 @@ export default function Home() {
       setClients(active); setNames(new Map(all.map(c => [c.id, c.name]))); setSums(su); setPlays(ps); setMarks(ms); setCalc(pc); setOverrides(ov);
       setErr(null); setReady(true);
       loadedAt.current = Date.now();
+      // Never let the sheet-link status break the page: a missing table just means it is not connected yet.
+      try {
+        const { data } = await db.from("sheet_sync_runs").select("at,ok,applied,message,summary").order("at", { ascending: false }).limit(12);
+        setSyncRuns((data as SyncRun[]) || []);
+      } catch { setSyncRuns([]); }
     } catch (e: any) {
       setErr(e?.message || String(e)); setReady(true);
     }
@@ -115,7 +123,9 @@ export default function Home() {
   useEffect(() => {
     const onShow = () => { if (document.visibilityState === "visible" && Date.now() - loadedAt.current > 60_000) load(); };
     document.addEventListener("visibilitychange", onShow);
-    return () => document.removeEventListener("visibilitychange", onShow);
+    // While the page is open and in front, pull fresh numbers every minute so what the sheet pushed shows up by itself.
+    const tick = window.setInterval(() => { if (document.visibilityState === "visible" && Date.now() - loadedAt.current > 55_000) load(); }, 60_000);
+    return () => { document.removeEventListener("visibilitychange", onShow); window.clearInterval(tick); };
   }, [load]);
 
   const textOf = useCallback((templateId: string) => overrides[templateId] ?? TEMPLATES[templateId]?.text ?? "", [overrides]);
@@ -237,11 +247,22 @@ export default function Home() {
   const ringC = 2 * Math.PI * 52;
   const startGroup = groups.find(g => g.due && g.timed && !g.pick) || groups.find(g => g.due && !g.pick) || null;
 
+  // Sheet link: live when it has pushed within the last 75 minutes (it checks every minute and pushes on a change, or hourly).
+  const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const lastRun = syncRuns[0] || null;
+  const lastNews = syncRuns.find(r => r.ok && r.applied && (r.summary?.news?.length || 0) > 0) || null;
+  const syncAge = lastRun ? (Date.now() - new Date(lastRun.at).getTime()) / 60000 : null;
+  const sync = !lastRun ? { tone: "off", text: "Sheet not connected yet" }
+    : !lastRun.ok ? { tone: "warn", text: `Sheet push refused at ${clock(lastRun.at)}: ${lastRun.message || "see the sync log"}` }
+    : !lastRun.applied ? { tone: "warn", text: `Sheet link in test mode · last check ${clock(lastRun.at)}` }
+    : syncAge != null && syncAge > 75 ? { tone: "warn", text: `Sheet link quiet since ${clock(lastRun.at)}` }
+    : { tone: "live", text: `Sheet live · checked ${clock(lastRun.at)}` };
+
   return (
     <div className="hq">
       <header className="hq-hero">
         <div className="hq-hero-main">
-          <div className="hq-eyebrow">{longDate(t)}</div>
+          <div className="hq-eyebrow">{longDate(t)}<span className={`hq-sync ${sync.tone}`}><i aria-hidden="true" />{sync.text}</span></div>
           <h1 className="hq-title">
             {dueToday.length ? `${plural(dueToday.length, "client")} need${dueToday.length === 1 ? "s" : ""} you today` : open.length ? "Nothing urgent today" : "You're caught up"}
           </h1>
@@ -249,6 +270,12 @@ export default function Home() {
             {rows.length} active{open.length - dueToday.length > 0 ? ` · ${open.length - dueToday.length} more with something open` : ""}{stats.lastPlay ? ` · bets logged through ${shortDay(stats.lastPlay)}` : ""}
             {stats.closing ? <span className="hq-alert"> · {stats.closing} FanDuel {stats.closing === 1 ? "window closes" : "windows close"} within 24h</span> : null}
           </p>
+          {lastNews && (
+            <p className="hq-justin">
+              Just in from the sheet, {clock(lastNews.at)}: {(lastNews.summary?.news || []).slice(0, 4).map(n => `${n.client} ${n.promo || "play"} ${n.what === "new" ? "logged" : "settled"}`).join(" · ")}
+              {(lastNews.summary?.news || []).length > 4 ? ` · +${(lastNews.summary?.news || []).length - 4} more` : ""}
+            </p>
+          )}
           {startGroup && (
             <button type="button" className="hq-start" onClick={() => setOpenGroup(startGroup.id)}>
               <span>{startGroup.timed ? "Start" : "Next"}: {startGroup.title}</span>
